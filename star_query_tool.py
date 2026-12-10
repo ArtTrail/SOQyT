@@ -25,7 +25,23 @@ from collections import defaultdict
 # Config persistence
 # ──────────────────────────────────────────────────────────────
 
-_CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.json')
+def _app_data_dir():
+    # Where settings and logs live.  Next to the program on Windows/Linux (as
+    # before).  A macOS .app must not write inside its own bundle (it may be
+    # read-only, e.g. run from the disk image, and writing breaks the code
+    # signature), so the Mac build uses ~/Library/Application Support/SOQyT.
+    here = os.path.dirname(os.path.abspath(__file__))
+    if getattr(_sys, 'frozen', False) and _sys.platform == 'darwin':
+        d = os.path.join(os.path.expanduser('~'), 'Library', 'Application Support', 'SOQyT')
+        try:
+            os.makedirs(d, exist_ok=True)
+            return d
+        except OSError:
+            pass
+    return here
+
+_APP_DATA_DIR = _app_data_dir()
+_CONFIG_PATH = os.path.join(_APP_DATA_DIR, 'config.json')
 
 def _load_config():
     try:
@@ -64,7 +80,7 @@ def _resource_path(filename):
 # Logging
 # ──────────────────────────────────────────────────────────────
 
-_LOG_DIR  = os.path.dirname(os.path.abspath(__file__))
+_LOG_DIR  = _APP_DATA_DIR
 _LOG_PATH = os.path.join(_LOG_DIR, 'soqyt_log.log')
 _LOG_KEEP = 5   # total logs to keep (current + 4 archived)
 
@@ -83,7 +99,14 @@ except OSError:
 
 _log = _logging.getLogger('SOQyT')
 _log.setLevel(_logging.DEBUG)
-_log_fh = _logging.FileHandler(_LOG_PATH, mode='w', encoding='utf-8')
+try:
+    _log_fh = _logging.FileHandler(_LOG_PATH, mode='w', encoding='utf-8')
+except OSError:
+    # Program folder not writable: log to the temp folder instead.
+    import tempfile as _tempfile
+    _LOG_DIR = _tempfile.gettempdir()
+    _LOG_PATH = os.path.join(_LOG_DIR, 'soqyt_log.log')
+    _log_fh = _logging.FileHandler(_LOG_PATH, mode='w', encoding='utf-8')
 _log_fh.setFormatter(_logging.Formatter(
     '%(asctime)s.%(msecs)03d [%(levelname)-7s] %(message)s',
     datefmt='%Y-%m-%d %H:%M:%S'))
@@ -104,6 +127,8 @@ def _http_post(url, **kwargs):
         elapsed = _time.monotonic() - t0
         body_note = '  ⚠ empty body' if not r.text.strip() else ''
         _log.debug(f'  → HTTP {r.status_code} | {len(r.content):,} bytes | {elapsed:.3f}s{body_note}')
+        if r.status_code >= 400:
+            _log.warning(f'  ⚠ Error body: {r.text[:500]}')
         return r
     except Exception as exc:
         elapsed = _time.monotonic() - t0
@@ -120,6 +145,8 @@ def _http_get(url, **kwargs):
         elapsed = _time.monotonic() - t0
         body_note = '  ⚠ empty body' if not r.text.strip() else ''
         _log.debug(f'  → HTTP {r.status_code} | {len(r.content):,} bytes | {elapsed:.3f}s{body_note}')
+        if r.status_code >= 400:
+            _log.warning(f'  ⚠ Error body: {r.text[:500]}')
         return r
     except Exception as exc:
         elapsed = _time.monotonic() - t0
@@ -130,6 +157,10 @@ def _http_get(url, **kwargs):
 # ──────────────────────────────────────────────────────────────
 # Column definitions
 # ──────────────────────────────────────────────────────────────
+
+# Results-table text size and row height (the row height must fit the font).
+TREE_FONT_SIZE = 13
+TREE_ROW_H     = 32
 
 SIMBAD_COLS = [
     ('Name',    'Star Name',  500),
@@ -154,6 +185,32 @@ APASS_COLS  = [('Name','APASS ID',  400),('RA_hms','RA (hms)',200),('Dec_dms','D
 TYCHO2_COLS = [('Name','Tycho-2 ID',400),('RA_hms','RA (hms)',200),('Dec_dms','Dec (dms)',200)]
 WDS_COLS    = [('Name','WDS ID',    400),('RA_hms','RA (hms)',200),('Dec_dms','Dec (dms)',200)]
 ORB6_COLS   = [('Name','Orb6 ID',  400),('RA_hms','RA (hms)',200),('Dec_dms','Dec (dms)',200)]
+
+# ── New catalog columns (v1.4.0) ─────────────────────────────────────────────
+ASASSN_COLS    = [('Name','ASAS-SN ID', 280),('RA_hms','RA (hms)',200),('Dec_dms','Dec (dms)',200),
+                  ('VarType','Type',120),('Period','Period (d)',110)]
+PANSTARRS_COLS = [('Name','objID',      280),('RA_hms','RA (hms)',200),('Dec_dms','Dec (dms)',200),
+                  ('gmag','g mag', 80),('rmag','r mag', 80)]
+SKYMAPPER_COLS = [('Name','object_id',  280),('RA_hms','RA (hms)',200),('Dec_dms','Dec (dms)',200),
+                  ('gmag','g mag', 80),('rmag','r mag', 80)]
+SDSS_COLS      = [('Name','objID',      280),('RA_hms','RA (hms)',200),('Dec_dms','Dec (dms)',200),
+                  ('gmag','g mag', 80),('rmag','r mag', 80)]
+GALEX_COLS     = [('Name','objid',      280),('RA_hms','RA (hms)',200),('Dec_dms','Dec (dms)',200),
+                  ('NUVmag','NUV mag', 90),('FUVmag','FUV mag', 90)]
+ROSAT_COLS     = [('Name','Name',       280),('RA_hms','RA (hms)',200),('Dec_dms','Dec (dms)',200),
+                  ('Count','Count Rate',100),('HR1','HR1', 70)]
+ZTF_COLS       = [('Name','oid',        280),('RA_hms','RA (hms)',200),('Dec_dms','Dec (dms)',200),
+                  ('gmag','g mean', 80),('rmag','r mean', 80)]
+TESSTOI_COLS   = [('Name','TOI',        200),('RA_hms','RA (hms)',200),('Dec_dms','Dec (dms)',200),
+                  ('Period','Period (d)',110),('Disp','Disposition',120)]
+KEPLERKOI_COLS = [('Name','KOI / EPIC', 200),('RA_hms','RA (hms)',200),('Dec_dms','Dec (dms)',200),
+                  ('Period','Period (d)',110),('Disp','Disposition',120)]
+TESSTLC_COLS   = [('Name','TIC ID',     220),('RA_hms','RA (hms)',200),('Dec_dms','Dec (dms)',200),
+                  ('Tmag','T mag', 80),('Teff','Teff (K)', 90)]
+EXOFOP_COLS    = [('Name','TOI',        200),('RA_hms','RA (hms)',200),('Dec_dms','Dec (dms)',200),
+                  ('Disp','TFOPWG Disp', 120),('PlanetRad','R_p (R⊕)', 90)]
+LAMOST_COLS    = [('Name','Obs ID',     220),('RA_hms','RA (hms)',200),('Dec_dms','Dec (dms)',200),
+                  ('SubClass','Sp Type',  80),('RV','RV (km/s)',   100)]
 
 GAIA_COLS = [
     ('source_id', 'Source ID',  220),
@@ -243,49 +300,122 @@ def parse_dec(s):
     except ValueError:
         return dec_dms_to_deg(s)
 
+def _raw(v):
+    """A catalog value exactly as the server sent it — never rounded.
+    Strings pass through (trimmed); a number already parsed to float is shown
+    with Python's shortest exact repr; empty / null / NaN → ''."""
+    if v is None:
+        return ''
+    txt = getattr(v, 'txt', None)
+    if txt is not None:
+        return txt
+    if isinstance(v, bool):
+        return str(v)
+    if isinstance(v, float):
+        return '' if v != v else repr(v)
+    s = str(v).strip()
+    return '' if s.lower() in ('nan', 'null', 'none', '--') else s
+
+
+_EXACT_DEC_RE = re.compile(r'^[+-]?\d+\.(\d+)$')
+
+
+def _excel_exact_format(v):
+    """Excel number format that shows a catalog decimal with exactly the
+    digits the catalog gave ('14.590' → '0.000'); None when not needed."""
+    if not isinstance(v, str):
+        return None
+    m = _EXACT_DEC_RE.match(v.strip())
+    if not m:
+        return None
+    s = v.strip()
+    if len(re.sub(r'[^0-9]', '', s).lstrip('0')) > 15:
+        return None          # exported as text (see _coerce_val)
+    return '0.' + '0' * len(m.group(1))
+
+
+class _RawFloat(float):
+    """A number that remembers the catalog's own text, so it can be used in
+    calculations and exports yet displayed exactly as the catalog gave it."""
+    txt = None
+
+
+def _rf(v):
+    """float(v), keeping the catalog text for display.  Raises like float()."""
+    if v is None:
+        raise TypeError('no value')
+    f = _RawFloat(float(v))
+    f.txt = _raw(v)
+    return f
+
+
+class _Sexa(str):
+    """A sexagesimal display string that remembers the catalog's own decimal
+    degrees, so the detail panel can show those exactly instead of
+    re-deriving them from the (display-rounded) h m s."""
+    deg = None
+
+
+def _sexa(text, deg):
+    s = _Sexa(text)
+    s.deg = deg
+    return s
+
+
 def deg_to_hms(deg):
-    """Convert decimal degrees RA to HH MM SS.ss string."""
+    """Convert decimal degrees RA to HH MM SS.ss string (display only; the
+    catalog's exact degrees ride along on the returned string)."""
     if deg is None:
         return ''
+    raw_deg = deg
     deg = float(deg) % 360.0
     h_total = deg / 15.0
     h = int(h_total)
     m_total = (h_total - h) * 60.0
     m = int(m_total)
     sec = (m_total - m) * 60.0
-    return f"{h:02d} {m:02d} {sec:05.2f}"
+    return _sexa(f"{h:02d} {m:02d} {sec:05.2f}", raw_deg)
 
 def deg_to_dms(deg):
     """Convert decimal degrees Dec to ±DD MM SS.s string."""
     if deg is None:
         return ''
-    neg = deg < 0
+    raw_deg = deg
+    neg = float(deg) < 0
     deg = abs(float(deg))
     d = int(deg)
     m_total = (deg - d) * 60.0
     m = int(m_total)
     sec = (m_total - m) * 60.0
     sign = '-' if neg else '+'
-    return f"{sign}{d:02d} {m:02d} {sec:04.1f}"
+    return _sexa(f"{sign}{d:02d} {m:02d} {sec:04.1f}", raw_deg)
 
 def _ra_with_deg(hms):
-    """Return 'HH MM SS.ss  (DDD.dddd°)' or the original string if conversion fails."""
+    """Return 'HH MM SS.ss  (degrees°)'.  The degrees are the catalog's own
+    value, unrounded, when the row carries it; otherwise they are converted
+    from the catalog's sexagesimal string and shown at full precision."""
     if not hms:
         return hms
-    deg = ra_hms_to_deg(hms)
+    deg = getattr(hms, 'deg', None)
+    if deg is None:
+        deg = ra_hms_to_deg(hms)
     if deg is None:
         return hms
-    return f"{hms}  ({deg:.4f}°)"
+    return f"{hms}  ({_raw(deg)}°)"
 
 def _dec_with_deg(dms):
-    """Return '±DD MM SS.s  (±DD.dddd°)' or the original string if conversion fails."""
+    """Return '±DD MM SS.s  (±degrees°)' — degrees unrounded, as in _ra_with_deg."""
     if not dms:
         return dms
-    deg = dec_dms_to_deg(dms)
+    deg = getattr(dms, 'deg', None)
+    if deg is None:
+        deg = dec_dms_to_deg(dms)
     if deg is None:
         return dms
-    sign = '+' if deg >= 0 else ''
-    return f"{dms}  ({sign}{deg:.4f}°)"
+    txt = _raw(deg)
+    if txt and txt[0] not in '+-':
+        txt = '+' + txt
+    return f"{dms}  ({txt}°)"
 
 def arcsec_dist(ra1, dec1, ra2, dec2):
     """Great-circle distance in arcseconds between two (RA, Dec) points in degrees."""
@@ -392,6 +522,66 @@ def _compute_amplitude(minmag_str, maxmag_str):
 
 SIMBAD_TAP = "https://simbad.u-strasbg.fr/simbad/sim-tap/sync"
 
+# SIMBAD servers tried in order: CDS Strasbourg (primary), then the official
+# mirrors at CfA Harvard and IDIA (South Africa).  Each entry is the server
+# base; '/simbad/sim-tap/sync' and '/simbad/sim-id' are appended.
+SIMBAD_SERVERS = [
+    "https://simbad.u-strasbg.fr",
+    "https://simbad.cfa.harvard.edu",
+    "https://simbad.idia.ac.za",
+]
+_simbad_active = 0   # index of the server that last answered; tried first
+
+
+def _simbad_bad_response(r):
+    """True if a SIMBAD response means 'this server is unavailable' (try a
+    mirror) rather than a real answer.  HTTP 400 is an ADQL error — the query
+    itself is wrong — so it is returned to the caller, not failed over."""
+    if r.status_code == 400:
+        return False
+    if r.status_code >= 404:
+        return True
+    ctype = r.headers.get('Content-Type', '').lower()
+    return 'text/html' in ctype
+
+
+def _simbad_request(method, path, **kwargs):
+    """Send a request to SIMBAD, failing over to the mirrors.
+
+    Tries the server that last answered first, then the others in
+    SIMBAD_SERVERS order.  Returns the first good response; if every server
+    fails, returns the last response (or re-raises the last exception)."""
+    global _simbad_active
+    order = [_simbad_active] + [i for i in range(len(SIMBAD_SERVERS))
+                                if i != _simbad_active]
+    last_resp, last_exc = None, None
+    for i in order:
+        url = SIMBAD_SERVERS[i] + path
+        try:
+            r = (_http_post if method == 'POST' else _http_get)(url, **kwargs)
+        except Exception as exc:
+            last_exc, last_resp = exc, None
+            _log.warning(f'  ↳ SIMBAD server unavailable ({SIMBAD_SERVERS[i]}): '
+                         f'{type(exc).__name__}')
+            continue
+        if _simbad_bad_response(r):
+            last_resp, last_exc = r, None
+            _log.warning(f'  ↳ SIMBAD server unavailable ({SIMBAD_SERVERS[i]}): '
+                         f'HTTP {r.status_code}')
+            continue
+        if i != _simbad_active:
+            _log.warning(f'  ↳ SIMBAD now using {SIMBAD_SERVERS[i]}')
+            _simbad_active = i
+        return r
+    if last_resp is not None:
+        return last_resp
+    raise last_exc
+
+
+def _simbad_post(**kwargs):
+    """POST an ADQL query to SIMBAD TAP (with mirror failover)."""
+    return _simbad_request('POST', '/simbad/sim-tap/sync', **kwargs)
+
 OTYPE_LABELS = {
     'RR*': 'RR Lyrae',
     'Ce*': 'Cepheid',
@@ -432,28 +622,37 @@ def _build_simbad_results(rows, period_min, period_max, mag_min, mag_max,
         magtyp_val    = ''
         bibcodes      = set()
 
+        # Keep each value with the catalog's own text, so a single (or
+        # repeated) value is shown exactly as SIMBAD gives it.
         for r in star_rows:
             if r[5] is not None:
-                try: periods_clean.append(float(r[5]))
+                try: periods_clean.append((float(r[5]), _raw(r[5])))
                 except (ValueError, TypeError): pass
             if r[6] is not None:
-                try: vmaxes_clean.append(float(r[6]))
+                try: vmaxes_clean.append((float(r[6]), _raw(r[6])))
                 except (ValueError, TypeError): pass
             if r[7] is not None:
-                try: vmins_clean.append(float(r[7]))
+                try: vmins_clean.append((float(r[7]), _raw(r[7])))
                 except (ValueError, TypeError): pass
             if r[8]:
                 magtyp_val = str(r[8])
             if r[9]:
                 bibcodes.add(str(r[9]))
 
-        period_med = statistics.median(periods_clean) if periods_clean else None
-        vmax_med   = statistics.median(vmaxes_clean)  if vmaxes_clean  else None
-        vmin_med   = statistics.median(vmins_clean)   if vmins_clean   else None
+        def _median_raw(vals):
+            # Median of the catalog values; when it equals one of them (always,
+            # for an odd count or identical values) show that value's own text.
+            if not vals:
+                return ''
+            med = statistics.median(v for v, _ in vals)
+            for v, txt in vals:
+                if v == med:
+                    return txt
+            return _raw(med)
 
-        period_str = f"{period_med:.4f}" if period_med is not None else ''
-        maxmag_str = f"{vmax_med:.3f}"   if vmax_med   is not None else ''
-        minmag_str = f"{vmin_med:.3f}"   if vmin_med   is not None else ''
+        period_str = _median_raw(periods_clean)
+        maxmag_str = _median_raw(vmaxes_clean)
+        minmag_str = _median_raw(vmins_clean)
 
         if not _passes_filters(period_str, maxmag_str, period_min, period_max, mag_min, mag_max):
             continue
@@ -516,7 +715,7 @@ WHERE CONTAINS(POINT('ICRS', b.ra, b.dec),
         'FORMAT': 'json',
         'QUERY': adql,
     }
-    r = _http_post(SIMBAD_TAP, data=params, timeout=60)
+    r = _simbad_post(data=params, timeout=60)
     r.raise_for_status()
     data = r.json().get('data', [])
 
@@ -557,7 +756,7 @@ def query_simbad_no_coords(otype_filter, period_min, period_max, mag_min, mag_ma
         'FORMAT': 'json',
         'QUERY': adql,
     }
-    r = _http_post(SIMBAD_TAP, data=params, timeout=60)
+    r = _simbad_post(data=params, timeout=60)
     r.raise_for_status()
     data = r.json().get('data', [])
 
@@ -576,7 +775,7 @@ def query_simbad_by_name(name, period_min, period_max, mag_min, mag_max,
             'FORMAT': 'json',
             'QUERY': adql,
         }
-        r = _http_post(SIMBAD_TAP, data=params, timeout=60)
+        r = _simbad_post(data=params, timeout=60)
         r.raise_for_status()
         return r.json().get('data', [])
 
@@ -908,7 +1107,7 @@ def _tmass_row_to_result(row, ra_center=None, dec_center=None):
         try: return float(v) if v is not None else None
         except: return None
     def _mag(v):
-        try: return f"{float(v):.3f}" if v is not None else ''
+        try: return _raw(v)
         except: return ''
     def _s(v):
         return str(v).strip() if v is not None else ''
@@ -990,10 +1189,169 @@ def _parse_gaia_csv(text):
     return [{k: (v if v != '' else None) for k, v in row.items()} for row in reader]
 
 
+# ── VizieR mirror fallback ─────────────────────────────────────
+# The CDS Strasbourg TAP service (tapvizier.cds.unistra.fr) has been down
+# since the CDS cybersecurity incident (late 2026).  The VizieR mirrors only
+# offer the ASU interface, not TAP, so when TAP is unreachable each ADQL query
+# is translated to an equivalent ASU request.  The app's VizieR queries all
+# use one pattern: column list + optional cone + optional AND'ed comparisons.
+VIZIER_MIRRORS = ['https://vizier.cfa.harvard.edu',
+                  'https://vizier.idia.ac.za',
+                  'http://vizier.china-vo.org']
+_vizier_mirror_active = 0
+_vizier_tap_down_until = 0.0          # monotonic time; skip TAP until then
+_VIZIER_TAP_RETRY_SECS = 600
+
+# Catalogs the mirrors answer for but return no rows (checked 2026-12-08 on
+# CfA, IDIA and China-VO at dense fields) — report as unavailable rather than
+# as an empty result.
+_VIZIER_NOT_ON_MIRRORS = {'II/349/ps1': 'Pan-STARRS DR1',
+                          'II/358/smss': 'SkyMapper'}
+
+_ADQL_NUM = r'[-+]?\d+(?:\.\d*)?(?:[eE][-+]?\d+)?'
+
+
+def _adql_to_asu(adql):
+    """Translate the app's ADQL pattern to (table, ASU params, column names).
+    Raises ValueError for anything outside the supported pattern."""
+    m = re.match(r'\s*SELECT\s+(.*?)\s+FROM\s+"([^"]+)"(?:\s+AS\s+\w+)?(?:\s+WHERE\s+(.*))?\s*$',
+                 adql, flags=re.S | re.I)
+    if not m:
+        raise ValueError('unsupported ADQL shape')
+    cols_s, table, where = m.group(1), m.group(2), m.group(3) or ''
+    cols = []
+    for c in cols_s.split(','):
+        c = re.sub(r'^\s*\w+\.', '', c.strip()).strip().strip('"')
+        if not c or ' ' in c or '(' in c:
+            raise ValueError(f'unsupported column expression {c!r}')
+        cols.append(c)
+    params = {'-source': table, '-out': ','.join(cols), '-out.max': 'unlimited',
+              '-oc.form': 'dec'}
+    bounds = {}
+    for cond in [x.strip() for x in re.split(r'\s+AND\s+', where.strip(), flags=re.I) if x.strip()]:
+        cm = re.match(r"(?:1\s*=\s*)?CONTAINS\s*\(\s*POINT\s*\([^)]*\)\s*,\s*CIRCLE\s*\(\s*'ICRS'\s*,\s*"
+                      rf"({_ADQL_NUM})\s*,\s*({_ADQL_NUM})\s*,\s*({_ADQL_NUM})\s*\)\s*\)(?:\s*=\s*1)?$",
+                      cond, flags=re.I | re.S)
+        if cm:
+            ra, dec, rad = (float(v) for v in cm.groups())
+            params['-c'] = f'{ra:.7f} {dec:+.7f}'
+            params['-c.rd'] = f'{rad:.8f}'
+            continue
+        km = re.match(rf'''^(?:\w+\.)?"?([^"\s<>=]+)"?\s*(>=|<=|=)\s*('(?:[^']|'')*'|{_ADQL_NUM})$''', cond)
+        if not km:
+            raise ValueError(f'unsupported condition {cond!r}')
+        col, op, val = km.groups()
+        if val.startswith("'"):
+            val = val[1:-1].replace("''", "'")
+        b = bounds.setdefault(col, {})
+        b[{'>=': 'lo', '<=': 'hi', '=': 'eq'}[op]] = val
+    for col, b in bounds.items():
+        if 'eq' in b:
+            params[col] = b['eq']
+        elif 'lo' in b and 'hi' in b:
+            params[col] = f"{b['lo']}..{b['hi']}"
+        elif 'lo' in b:
+            params[col] = f">={b['lo']}"
+        else:
+            params[col] = f"<={b['hi']}"
+    return table, params, cols
+
+
+def _parse_asu_tsv(text, cols):
+    """Parse an ASU TSV response into row lists ordered as `cols` (None for
+    empty cells; sexagesimal positions converted to degrees)."""
+    errs = [l for l in text.splitlines() if l.startswith('#') and '***' in l]
+    if errs:
+        raise RuntimeError('VizieR mirror: ' + errs[0].lstrip('#* ').strip())
+    lines = [l for l in text.splitlines() if l.strip() and not l.startswith('#')]
+    if len(lines) < 3:
+        return []
+    header = [h.strip() for h in lines[0].split('\t')]
+    units = [u.strip() for u in lines[1].split('\t')] + [''] * len(header)
+    idx = []
+    for c in cols:
+        if c in header:
+            idx.append(header.index(c))
+        else:
+            # Leave the field blank rather than failing the whole query.
+            _log.warning(f'  ↳ VizieR mirror: column {c} not in response; left blank')
+            idx.append(None)
+    rows = []
+    for line in lines[3:]:
+        cells = line.split('\t')
+        row = []
+        for i in idx:
+            v = cells[i].strip() if i is not None and i < len(cells) else ''
+            if v == '':
+                row.append(None)
+                continue
+            u = units[i]
+            if u == '"h:m:s"':
+                d = ra_hms_to_deg(v)
+                v = repr(d) if d is not None else None
+            elif u == '"d:m:s"':
+                d = dec_dms_to_deg(v)
+                v = repr(d) if d is not None else None
+            row.append(v)
+        rows.append(row)
+    return rows
+
+
+def _vizier_asu(adql):
+    """Run an ADQL query on the VizieR mirrors via ASU (see _adql_to_asu)."""
+    global _vizier_mirror_active
+    table, params, cols = _adql_to_asu(adql)
+    if table in _VIZIER_NOT_ON_MIRRORS:
+        raise CatalogUnavailableError(
+            f'{_VIZIER_NOT_ON_MIRRORS[table]} ({table}) is not served by the VizieR '
+            f'mirrors while CDS Strasbourg is down')
+    n = len(VIZIER_MIRRORS)
+    last_exc = None
+    for k in range(n):
+        i = (_vizier_mirror_active + k) % n
+        base = VIZIER_MIRRORS[i]
+        try:
+            r = _http_get(base + '/viz-bin/asu-tsv', params=params, timeout=(8, 90))
+            ctype = r.headers.get('Content-Type', '').lower()
+            if r.status_code >= 400 or 'html' in ctype:
+                last_exc = RuntimeError(f'{base}: HTTP {r.status_code}')
+                continue
+            rows = _parse_asu_tsv(r.text, cols)
+            if i != _vizier_mirror_active:
+                _log.info(f'  ↳ VizieR mirror now {base}')
+            _vizier_mirror_active = i
+            return rows
+        except RuntimeError as exc:
+            if str(exc).startswith('VizieR mirror:'):
+                raise          # the server rejected the query itself
+            last_exc = exc
+        except Exception as exc:
+            last_exc = exc
+            _log.warning(f'  ↳ VizieR mirror {base} failed: {type(exc).__name__}: {exc}')
+    raise RuntimeError(f'VizieR (Strasbourg and all mirrors) unavailable: {last_exc}')
+
+
 def _vizier_post(adql):
-    """POST an ADQL query to VizieR TAP, parse VOTable, return data rows."""
+    """POST an ADQL query to VizieR TAP, parse VOTable, return data rows.
+    Falls back to the VizieR mirrors (ASU) when CDS Strasbourg TAP is
+    unreachable; after a failure TAP is skipped for _VIZIER_TAP_RETRY_SECS."""
+    global _vizier_tap_down_until
+    if _time.monotonic() < _vizier_tap_down_until:
+        return _vizier_asu(adql)
     params = {'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'votable', 'QUERY': adql}
-    r = _http_post(VIZIER_TAP, data=params, timeout=60)
+    try:
+        r = _http_post(VIZIER_TAP, data=params, timeout=(6, 60))
+    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as exc:
+        _log.warning(f'  ↳ VizieR TAP (Strasbourg) unreachable ({type(exc).__name__}); '
+                     f'using mirrors for {_VIZIER_TAP_RETRY_SECS // 60} min')
+        _vizier_tap_down_until = _time.monotonic() + _VIZIER_TAP_RETRY_SECS
+        return _vizier_asu(adql)
+    ctype = r.headers.get('Content-Type', '').lower()
+    if r.status_code >= 404 or 'html' in ctype:
+        _log.warning(f'  ↳ VizieR TAP (Strasbourg) returned HTTP {r.status_code} '
+                     f'({ctype or "no type"}); using mirrors')
+        _vizier_tap_down_until = _time.monotonic() + _VIZIER_TAP_RETRY_SECS
+        return _vizier_asu(adql)
     # Don't raise_for_status first — VizieR returns 400 with a VOTable body
     # that contains the actual error message; let _parse_votable extract it.
     try:
@@ -1083,10 +1441,10 @@ WHERE CONTAINS(POINT('ICRS', t.RAJ2000, t.DEJ2000),
 
 def _wise_row_to_result(row, ra_center=None, dec_center=None):
     def _mag(v):
-        try: return f"{float(v):.3f}" if v is not None else ''
+        try: return _raw(v)
         except: return ''
     def _pm(v):
-        try: return f"{float(v):.1f}" if v is not None else ''
+        try: return _raw(v)
         except: return ''
     def _s(v):
         return str(v).strip() if v is not None else ''
@@ -1164,10 +1522,10 @@ WHERE CONTAINS(POINT('ICRS', t.RAJ2000, t.DEJ2000),
 
 def _apass_row_to_result(row, ra_center=None, dec_center=None):
     def _mag(v):
-        try: return f"{float(v):.3f}" if v is not None else ''
+        try: return _raw(v)
         except: return ''
     def _int(v):
-        try: return str(int(float(v))) if v is not None else ''
+        try: return _raw(v)
         except: return ''
     try: ra_f  = float(row[0])
     except: ra_f = None
@@ -1224,10 +1582,10 @@ WHERE CONTAINS(POINT('ICRS', t.RAmdeg, t.DEmdeg),
 
 def _tycho2_row_to_result(row, ra_center=None, dec_center=None):
     def _mag(v):
-        try: return f"{float(v):.3f}" if v is not None else ''
+        try: return _raw(v)
         except: return ''
     def _pm(v):
-        try: return f"{float(v):.1f}" if v is not None else ''
+        try: return _raw(v)
         except: return ''
     def _s(v):
         return str(v).strip() if v is not None else ''
@@ -1393,7 +1751,7 @@ def _wds_row_to_result(row, ra_center=None, dec_center=None):
     def _mag(v):
         return str(v).strip() if v is not None else ''
     def _yr(v):
-        try: return str(int(float(v))) if v is not None else ''
+        try: return _raw(v)
         except: return ''
     def _sep(v):
         return str(v).strip() if v is not None else ''
@@ -1484,7 +1842,8 @@ _ORB6_CACHE    = None
 _ORB6_URL      = 'https://www.astro.gsu.edu/wds/orb6/orb6orbits.sql'
 _ORB6_PLOT_BASE = 'https://www.astro.gsu.edu/wds/orb6/PNG/'
 
-_ORB6_GRADES = {'1':'Definitive','2':'Good','3':'Reliable','4':'Preliminary','5':'Indeterminate'}
+_ORB6_GRADES = {'1':'Definitive','2':'Good','3':'Reliable','4':'Preliminary','5':'Indeterminate',
+                '8':'Interferometric (visibilities)','9':'Astrometric binary'}
 
 # Column indices in the pipe-delimited orb6 file
 _O_RA,_O_DEC,_O_WDS,_O_DISC,_O_ADS,_O_HD,_O_HIP = 0,1,2,3,4,5,6
@@ -1531,7 +1890,9 @@ def _load_orb6():
             continue
         wds = parts[_O_WDS].strip()
         if wds:
-            cache[wds] = parts
+            # A WDS system can have several orbits (e.g. AB and AC pairs) —
+            # keep them all, not just the last one read.
+            cache.setdefault(wds, []).append(parts)
     _ORB6_CACHE = cache
     return cache
 
@@ -1576,6 +1937,8 @@ def _orb6_row_to_result(parts, ra_center=None, dec_center=None):
         'Ref':         _s(_O_REF),
         '_pngfile':    _s(_O_PNG),
         'PlotURL':     (_ORB6_PLOT_BASE + _s(_O_PNG)) if _s(_O_PNG).strip() else '',
+        '_a_unit':     _s(_O_A + 1),
+        '_T_unit':     _s(_O_T0 + 1),
         'Dist_arcsec': f"{dist:.1f}" if dist is not None else '',
         '_ra_deg':     ra_f,
         '_dec_deg':    dec_f,
@@ -1585,7 +1948,7 @@ def _orb6_row_to_result(parts, ra_center=None, dec_center=None):
 def _orb6_cone_search(cache, ra_deg, dec_deg, radius_arcmin):
     results = []
     radius_arcsec = radius_arcmin * 60.0
-    for parts in cache.values():
+    for parts in (p for orbits in cache.values() for p in orbits):
         ra_f  = _parse_orb6_ra(parts[_O_RA].strip() if len(parts) > _O_RA else '')
         dec_f = _parse_orb6_dec(parts[_O_DEC].strip() if len(parts) > _O_DEC else '')
         if ra_f is None or dec_f is None:
@@ -1603,7 +1966,7 @@ def query_orb6_by_name(name, radius_arcmin, status_callback):
     cache = _load_orb6()
     designation = re.sub(r'^WDS\s*J?', '', name.strip(), flags=re.IGNORECASE).strip()
     if designation in cache:
-        return [_orb6_row_to_result(cache[designation])]
+        return [_orb6_row_to_result(p) for p in cache[designation]]
     if status_callback:
         status_callback("Resolving name for Orb6...")
     ra_deg, dec_deg = _resolve_name_simbad(name)
@@ -1665,7 +2028,7 @@ def _resolve_name_simbad(name):
 
     def _run(adql):
         params = {'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'json', 'QUERY': adql}
-        r = _http_post(SIMBAD_TAP, data=params, timeout=30)
+        r = _simbad_post(data=params, timeout=30)
         r.raise_for_status()
         data = r.json().get('data', [])
         if data and data[0][0] is not None:
@@ -1678,22 +2041,51 @@ def _resolve_name_simbad(name):
         )
         if ra is not None:
             return ra, dec
-        # LIKE fallback (catches e.g. WDS J20176+2622 stored as WDS J20176+2622AB)
+        # LIKE prefix fallback (catches e.g. WDS J20176+2622 stored as WDS J20176+2622AB)
         ra, dec = _run(
             f"SELECT b.ra, b.dec FROM basic b JOIN ident i ON b.oid = i.oidref WHERE i.id LIKE '{safe}%'"
+        )
+        if ra is not None:
+            return ra, dec
+        # Substring LIKE fallback — catches partial catalog IDs such as
+        # "Gaia 2859908706820354176" matching stored "Gaia DR3 2859908706820354176"
+        ra, dec = _run(
+            f"SELECT b.ra, b.dec FROM basic b JOIN ident i ON b.oid = i.oidref WHERE i.id LIKE '%{safe}%'"
         )
         if ra is not None:
             return ra, dec
     except Exception:
         pass
 
-    # Gaia DR3 position fallback — avoids SIMBAD dependency for Gaia source-id names
+    # Gaia DR4 position fallback — SIMBAD does not yet carry DR4 identifiers
     clean = name.strip()
+    if clean.lower().startswith('gaia dr4 ') and clean[9:].strip().isdigit():
+        try:
+            params = {
+                'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'csv', 'MAXREC': '1',
+                'QUERY': ("SELECT ra, dec FROM gaiadr4.gaia_source "
+                          f"WHERE source_id = {int(clean[9:].strip())}"),
+            }
+            r = _http_post(GAIA_TAP, data=params, timeout=30)
+            r.raise_for_status()
+            rows = _parse_gaia_csv(r.text)
+            if rows and rows[0].get('ra') is not None:
+                return float(rows[0]['ra']), float(rows[0]['dec'])
+        except Exception:
+            pass
+        return None, None
+
+    # Gaia DR3 position fallback — avoids SIMBAD dependency for Gaia source-id names
     source_id_int = None
     if clean.lower().startswith('gaia dr3 '):
         candidate = clean[9:].strip()
         if candidate.isdigit():
             source_id_int = int(candidate)
+    elif (clean.lower().startswith('gaia ') and
+          not clean.lower().startswith('gaia dr') and
+          clean[5:].strip().isdigit()):
+        # e.g. "Gaia 2859908706820354176" — omits "DR3" but is still a valid source_id name
+        source_id_int = int(clean[5:].strip())
     elif clean.isdigit() and len(clean) >= 10:
         source_id_int = int(clean)
     if source_id_int is not None:
@@ -1764,11 +2156,9 @@ WHERE ra  BETWEEN {ra_deg  - radius_deg} AND {ra_deg  + radius_deg}
 
 def _gaia_rows_to_results(rows, ra_center=None, dec_center=None):
     """Convert list of Gaia CSV dicts (keyed by column name) to result dicts for display."""
-    def _f(v, fmt='.3f'):
-        try:
-            return format(float(v), fmt) if v is not None else ''
-        except (ValueError, TypeError):
-            return ''
+    def _f(v, fmt=None):
+        # Exact catalog text (fmt kept only so call sites read as before).
+        return _raw(v)
 
     results = []
     for row in rows:
@@ -1776,13 +2166,13 @@ def _gaia_rows_to_results(rows, ra_center=None, dec_center=None):
         dec_f = float(row['dec']) if row.get('dec') is not None else None
         dist  = arcsec_dist(ra_center, dec_center, ra_f, dec_f) if ra_center is not None else None
         gmag    = _f(row.get('phot_g_mean_mag'))
-        bprp    = _f(row.get('bp_rp'), '.3f')
-        plx     = _f(row.get('parallax'),       '.4f')
-        plx_err = _f(row.get('parallax_error'), '.4f')
-        pmra    = _f(row.get('pmra'),   '.3f')
-        pmdec   = _f(row.get('pmdec'),  '.3f')
-        rv      = _f(row.get('radial_velocity'),       '.2f')
-        ruwe    = _f(row.get('ruwe'), '.3f')
+        bprp    = _f(row.get('bp_rp'))
+        plx     = _f(row.get('parallax'))
+        plx_err = _f(row.get('parallax_error'))
+        pmra    = _f(row.get('pmra'))
+        pmdec   = _f(row.get('pmdec'))
+        rv      = _f(row.get('radial_velocity'))
+        ruwe    = _f(row.get('ruwe'))
 
         gaia_parts = []
         if gmag:
@@ -1800,8 +2190,8 @@ def _gaia_rows_to_results(rows, ra_center=None, dec_center=None):
 
         results.append({
             'source_id':   str(row.get('source_id') or ''),
-            'RA_hms':      deg_to_hms(ra_f),
-            'Dec_dms':     deg_to_dms(dec_f),
+            'RA_hms':      deg_to_hms(row.get('ra')) if ra_f is not None else '',
+            'Dec_dms':     deg_to_dms(row.get('dec')) if dec_f is not None else '',
             'Summary':     '   '.join(gaia_parts),
             'GMag':        gmag,
             'BPMag':       _f(row.get('phot_bp_mean_mag')),
@@ -1810,15 +2200,585 @@ def _gaia_rows_to_results(rows, ra_center=None, dec_center=None):
             'Parallax':    plx,
             'PlxErr':      plx_err,
             'PMRA':        pmra,
-            'PMRAErr':     _f(row.get('pmra_error'),  '.3f'),
+            'PMRAErr':     _f(row.get('pmra_error')),
             'PMDec':       pmdec,
-            'PMDecErr':    _f(row.get('pmdec_error'), '.3f'),
+            'PMDecErr':    _f(row.get('pmdec_error')),
             'RV':          rv,
-            'RVErr':       _f(row.get('radial_velocity_error'), '.2f'),
+            'RVErr':       _f(row.get('radial_velocity_error')),
             'RUWE':        ruwe,
             'Dist_arcsec': f"{dist:.1f}" if dist is not None else '',
+            # ── Gaia DR4-only fields (absent / blank for DR3 rows) ──
+            'Epoch':       _f(row.get('ref_epoch')),
+            'Teff':        _f(row.get('teff')),
+            'logg':        _f(row.get('logg')),
+            'MH':          _f(row.get('mh')),
+            'APOrigin':    row.get('ap_origin') or '',
+            'DistGSP':     _f(row.get('distance_gspphot')),
+            'AG':          _f(row.get('ag')),
+            'EBPRP':       _f(row.get('ebpminrp')),
+            'GRVS':        _f(row.get('grvs_mag')),
+            'VBroad':      _f(row.get('vbroad')),
+            'VBroadErr':   _f(row.get('vbroad_error')),
+            'VarFlag':     row.get('phot_variable_flag') or '',
+            'VarClass':    row.get('phot_variable_best_class') or '',
+            'VarScore':    _f(row.get('phot_variable_score')),
+            'UnrelAstro':  row.get('unreliable_astrometry') or '',
+            'UnrelGPhot':  row.get('unreliable_g_photometry') or '',
         })
     return results
+
+
+# ──────────────────────────────────────────────────────────────
+# Gaia DR4 queries
+# ──────────────────────────────────────────────────────────────
+
+# Always fetched for DR4 (on top of the user's ⚙ Gaia parameter choices).
+# All live directly on gaiadr4.gaia_source — no JOIN needed.
+_GAIA4_ALWAYS = [
+    'ref_epoch', 'teff', 'logg', 'mh', 'ap_origin', 'distance_gspphot',
+    'ag', 'ebpminrp', 'grvs_mag', 'vbroad', 'vbroad_error',
+    'phot_variable_flag', 'phot_variable_best_class', 'phot_variable_score',
+    'unreliable_astrometry', 'unreliable_g_photometry',
+]
+_GAIA4_ENRICH_MAX = 200   # supplementary lookups cover the nearest N sources
+
+# Gaia DR4 page used as the catalog reference in the detail panel
+GAIA4_DR_URL = 'https://www.cosmos.esa.int/web/gaia/dr4'
+
+
+def _gaia4_select(extra_cols):
+    cols = ['source_id', 'ra', 'dec', 'phot_g_mean_mag'] + _GAIA4_ALWAYS
+    for c in (extra_cols or []):
+        if c not in cols:
+            cols.append(c)
+    return ', '.join(cols)
+
+
+def _gaia4_post(adql, maxrec, timeout=120):
+    params = {'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'csv',
+              'MAXREC': str(maxrec), 'QUERY': adql}
+    r = _http_post(GAIA_TAP, data=params, timeout=timeout)
+    r.raise_for_status()
+    return _parse_gaia_csv(r.text)
+
+
+def _gaia4_cone_rows(ra_deg, dec_deg, radius_arcmin, extra_cols, maxrec):
+    # DR4 note: the CONTAINS/CIRCLE cone uses the spatial index (~1 s); the
+    # RA/Dec BETWEEN box used for DR3 is ~15x slower on gaiadr4.gaia_source.
+    adql = (f"SELECT {_gaia4_select(extra_cols)} FROM gaiadr4.gaia_source "
+            f"WHERE 1 = CONTAINS(POINT('ICRS', ra, dec), "
+            f"CIRCLE('ICRS', {ra_deg}, {dec_deg}, {radius_arcmin / 60.0}))")
+    return _gaia4_post(adql, maxrec)
+
+
+def _gaia4_enrich(results, status_callback=None):
+    """Add DR3 cross-ID, Gaia exoplanet-candidate, planetary-transit and
+    two-body-orbit data to DR4 result rows (in place).  Each lookup is a
+    single indexed source_id IN (...) query; a failure in one lookup is
+    logged and leaves those fields blank rather than failing the tab."""
+    ids = [r['source_id'] for r in results[:_GAIA4_ENRICH_MAX]
+           if r.get('source_id', '').isdigit()]
+    if not ids:
+        return results
+    if status_callback:
+        status_callback("Gaia DR4: cross-matching DR3, exoplanet, transit, binary and double-star tables...")
+    by_id = {r['source_id']: r for r in results}
+    id_list = ', '.join(ids)
+
+    def _lookup(table, cols, idcol='source_id'):
+        try:
+            return _gaia4_post(f"SELECT {cols} FROM gaiadr4.{table} "
+                               f"WHERE {idcol} IN ({id_list})", maxrec=5000, timeout=60)
+        except Exception as exc:
+            _log.warning(f'  ↳ Gaia DR4 {table} lookup failed: {exc}')
+            return []
+
+    def _num(v):
+        try: return float(v)
+        except (TypeError, ValueError): return None
+
+    def _fmt(v, f=None):
+        # Exact catalog text, never rounded.
+        return _raw(v)
+
+    # Run the lookups in parallel (~2 s total instead of ~20 s).  The resolved-
+    # pair tables are searched by both primary and secondary ID, since the
+    # queried star may be either component.
+    from concurrent.futures import ThreadPoolExecutor
+    _rp_cols  = ('source_id, source_id_secondary, ra_diff, dec_diff, dec_primary, '
+                 'separation, separation_au, solution_type, pmra_diff, pmdec_diff')
+    _opt_cols = 'source_id, source_id_secondary, separation'
+    _rpo_cols = ('source_id, source_id_secondary, period, semi_major_axis, eccentricity, '
+                 'inclination, pos_ascending_node, arg_periastron, t_periastron, '
+                 'mass_primary, mass_secondary')
+    _specs = {
+        'rp1':  ('nss_resolved_pair',   _rp_cols,  'source_id'),
+        'rp2':  ('nss_resolved_pair',   _rp_cols,  'source_id_secondary'),
+        'opt1': ('optical_pair',        _opt_cols, 'source_id'),
+        'opt2': ('optical_pair',        _opt_cols, 'source_id_secondary'),
+        'rpo1': ('resolved_pair_orbit', _rpo_cols, 'source_id'),
+        'rpo2': ('resolved_pair_orbit', _rpo_cols, 'source_id_secondary'),
+        'nbr':  ('dr3_neighbourhood',
+                 'source_id, dr3_source_id, angular_distance, '
+                 'magnitude_difference, probable_match'),
+        'exo':  ('gaia_exoplanet_candidates',
+                 'source_id, gaia_candidate_id, gaia_confirmed_id, '
+                 'known_system, origin, solution_type, comments'),
+        'tr':   ('vari_planetary_transit',
+                 'source_id, transit_period, transit_depth, transit_duration, '
+                 'transit_reference_time, num_in_transit'),
+        'nss':  ('nss_two_body_orbit',
+                 'source_id, solution_type, period, period_error, eccentricity, '
+                 'eccentricity_error, semi_amplitude_primary, mass_ratio, significance'),
+    }
+    with ThreadPoolExecutor(max_workers=len(_specs)) as pool:
+        futs = {k: pool.submit(_lookup, *spec) for k, spec in _specs.items()}
+        got = {k: f.result() for k, f in futs.items()}
+
+    # DR3 cross-ID — a DR4 source can have several DR3 neighbours; prefer the
+    # probable match, then the smallest angular distance.
+    best = {}
+    for m in got['nbr']:
+        sid = m.get('source_id')
+        prob = str(m.get('probable_match', '')).lower() == 'true'
+        key = (0 if prob else 1, _num(m.get('angular_distance')) or 1e9)
+        if sid not in best or key < best[sid][0]:
+            best[sid] = (key, m)
+    for sid, (_, m) in best.items():
+        r = by_id.get(sid)
+        if r is not None:
+            r['DR3ID']       = str(m.get('dr3_source_id') or '')
+            r['DR3Sep_mas']  = _fmt(m.get('angular_distance'))
+            r['DR3dG']       = _fmt(m.get('magnitude_difference'))
+            r['DR3Probable'] = 'yes' if str(m.get('probable_match', '')).lower() == 'true' else 'no'
+
+    for m in got['exo']:
+        r = by_id.get(m.get('source_id'))
+        if r is not None:
+            r['ExoCandID']    = m.get('gaia_candidate_id') or ''
+            r['ExoConfID']    = m.get('gaia_confirmed_id') or ''
+            r['ExoKnown']     = m.get('known_system') or ''
+            r['ExoOrigin']    = m.get('origin') or ''
+            r['ExoSolution']  = m.get('solution_type') or ''
+            r['ExoComments']  = m.get('comments') or ''
+
+    for m in got['tr']:
+        r = by_id.get(m.get('source_id'))
+        if r is not None:
+            r['TrPeriod']   = _fmt(m.get('transit_period'))
+            r['TrDepth']    = _fmt(m.get('transit_depth'))
+            r['TrDur']      = _fmt(m.get('transit_duration'))
+            r['TrRefTime']  = _fmt(m.get('transit_reference_time'))
+            r['TrNIn']      = str(m.get('num_in_transit') or '')
+
+    for m in got['nss']:
+        r = by_id.get(m.get('source_id'))
+        if r is not None and not r.get('NSSType'):   # first solution per source
+            r['NSSType']    = m.get('solution_type') or ''
+            r['NSSPeriod']  = _fmt(m.get('period'))
+            r['NSSPerErr']  = _fmt(m.get('period_error'))
+            r['NSSEcc']     = _fmt(m.get('eccentricity'))
+            r['NSSEccErr']  = _fmt(m.get('eccentricity_error'))
+            r['NSSK1']      = _fmt(m.get('semi_amplitude_primary'))
+            r['NSSq']       = _fmt(m.get('mass_ratio'))
+            r['NSSSig']     = _fmt(m.get('significance'))
+
+    _gaia4_apply_pairs(by_id, got, _num, _fmt)
+    return results
+
+
+def _decimal_year_now():
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    start = datetime(now.year, 1, 1, tzinfo=timezone.utc)
+    end = datetime(now.year + 1, 1, 1, tzinfo=timezone.utc)
+    return now.year + (now - start).total_seconds() / (end - start).total_seconds()
+
+
+def _orbit_rho_theta(P_yr, a, incl, node, T_yr, e, argp, t_yr):
+    """Predicted separation (same units as a) and position angle (deg, N
+    through E) of a visual-binary orbit from its Campbell elements."""
+    import math
+    M = 2.0 * math.pi * (t_yr - T_yr) / P_yr
+    E = M
+    for _ in range(60):
+        E -= (E - e * math.sin(E) - M) / (1.0 - e * math.cos(E))
+    nu = 2.0 * math.atan2(math.sqrt(1.0 + e) * math.sin(E / 2.0),
+                          math.sqrt(1.0 - e) * math.cos(E / 2.0))
+    r = a * (1.0 - e * math.cos(E))
+    u = nu + math.radians(argp)
+    x = math.cos(u)
+    y = math.sin(u) * math.cos(math.radians(incl))
+    return r * math.hypot(x, y), (math.degrees(math.atan2(y, x)) + node) % 360.0
+
+
+# DR4 reference epoch: resolved-pair offsets are measured at this epoch and
+# resolved_pair_orbit periastron times are days relative to it.
+_GAIA4_REF_EPOCH = 2017.5
+
+
+# ── Visual-binary orbit maths (used by the orbit animation window) ──
+# Verified against Orb6's published ephemerides (orb6ephem.txt): 3,944 of
+# 3,959 orbits agree to the printed precision once θ is precessed to the
+# equinox of date (see _theta_equinox_of_date).
+_JD_B1900   = 2415020.31352
+_TROPICAL_Y = 365.242198781
+
+
+def _besselian_to_jd(b):
+    return _JD_B1900 + (b - 1900.0) * _TROPICAL_Y
+
+
+def _julian_year_to_jd(y):
+    return 2451545.0 + (y - 2000.0) * 365.25
+
+
+def _jd_to_julian_year(jd):
+    return 2000.0 + (jd - 2451545.0) / 365.25
+
+
+def _jd_now():
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).timestamp() / 86400.0 + 2440587.5
+
+
+def _jd_to_date_str(jd):
+    from datetime import datetime, timedelta, timezone
+    try:
+        d = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(days=jd - 2440587.5)
+        return d.strftime('%Y-%m-%d')
+    except (OverflowError, ValueError):
+        return ''
+
+
+def _kepler_E(M, e):
+    M = math.fmod(M, 2.0 * math.pi)
+    if M < 0:
+        M += 2.0 * math.pi
+    E = M if e < 0.8 else math.pi
+    for _ in range(100):
+        d = (E - e * math.sin(E) - M) / (1.0 - e * math.cos(E))
+        E -= d
+        if abs(d) < 1e-12:
+            break
+    return E
+
+
+def _orbit_state(o, jd):
+    """Position of the secondary at Julian date jd for orbit o (keys P_d, a,
+    e, i, node, argp, T_jd; a in arcsec).  Returns the sky offset (x_e east,
+    y_n north, arcsec), ρ/θ (θ in the frame of the elements, N through E),
+    the true in-plane position (px, py with periastron on +x), r and phase."""
+    e = o['e']
+    M = 2.0 * math.pi * (jd - o['T_jd']) / o['P_d']
+    E = _kepler_E(M, e)
+    nu = 2.0 * math.atan2(math.sqrt(1.0 + e) * math.sin(E / 2.0),
+                          math.sqrt(1.0 - e) * math.cos(E / 2.0))
+    r = o['a'] * (1.0 - e * math.cos(E))
+    u = nu + math.radians(o['argp'])
+    xx = r * math.cos(u)
+    yy = r * math.sin(u) * math.cos(math.radians(o['i']))
+    rho = math.hypot(xx, yy)
+    theta = (math.degrees(math.atan2(yy, xx)) + o['node']) % 360.0
+    th = math.radians(theta)
+    return {'rho': rho, 'theta': theta,
+            'x_e': rho * math.sin(th), 'y_n': rho * math.cos(th),
+            'r': r, 'nu': nu, 'px': r * math.cos(nu), 'py': r * math.sin(nu),
+            'phase': (M / (2.0 * math.pi)) % 1.0}
+
+
+def _theta_equinox_of_date(theta, ra_deg, dec_deg, year):
+    """Precess a position angle from the 2000 frame to the equinox of date
+    (the convention of Orb6's ephemerides).  None within 0.5° of a pole."""
+    if ra_deg is None or dec_deg is None or abs(dec_deg) > 89.5:
+        return None
+    return (theta + 0.00557 * math.sin(math.radians(ra_deg))
+            / math.cos(math.radians(dec_deg)) * (year - 2000.0)) % 360.0
+
+
+_ORB6_P_UNITS = {'y': _TROPICAL_Y, 'd': 1.0, 'c': _TROPICAL_Y * 100.0,
+                 'h': 1.0 / 24.0, 'm': 1.0 / 1440.0}
+_ORB6_A_UNITS = {'a': 1.0, 'm': 1e-3, 'M': 60.0, 'u': 1e-6}
+
+
+def _orbit_from_orb6_row(row):
+    """(orbit dict, None) for an Orb6 result row, or (None, reason) when the
+    orbit cannot be drawn.  Unit codes follow Orb6's orb6format.txt; codes it
+    does not document are refused rather than guessed."""
+    def _f(k):
+        m = re.match(r'\s*([-+]?\d+(?:\.\d*)?)', str(row.get(k) or ''))
+        return float(m.group(1)) if m else None
+    vals = {k: _f(k) for k in ('P', 'a', 'i', 'Omega', 'T0', 'e_ecc', 'omega')}
+    if any(v is None for v in vals.values()):
+        return None, 'this orbit has incomplete elements'
+    pu = str(row.get('P_unit') or '').strip()
+    au = str(row.get('_a_unit') or '').strip()
+    tu = str(row.get('_T_unit') or '').strip()
+    if pu not in _ORB6_P_UNITS:
+        return None, f'the period unit code "{pu}" is not documented by Orb6'
+    if au not in _ORB6_A_UNITS:
+        return None, f'the semi-major-axis unit code "{au}" is not documented by Orb6'
+    T = vals['T0']
+    if tu == 'y':
+        T_jd = _besselian_to_jd(T)
+    elif tu == 'd':
+        T_jd = T + 2400000.0
+    elif tu == 'm':
+        T_jd = T + 2400000.5
+    elif tu == 'c':
+        T_jd = _besselian_to_jd(T * 100.0)
+    else:
+        return None, f'the periastron-time unit code "{tu}" is not documented by Orb6'
+    P_d, a, e = vals['P'] * _ORB6_P_UNITS[pu], vals['a'] * _ORB6_A_UNITS[au], vals['e_ecc']
+    if P_d <= 0 or a <= 0 or not (0 <= e < 1):
+        return None, 'the elements are outside the range an orbit can be drawn for'
+    return {'P_d': P_d, 'a': a, 'e': e, 'i': vals['i'], 'node': vals['Omega'],
+            'argp': vals['omega'], 'T_jd': T_jd}, None
+
+
+def _gaia4_apply_pairs(by_id, got, _num, _fmt):
+    """Fill resolved-pair (ρ/θ), optical-pair and resolved-pair-orbit fields.
+    ρ/θ follow the double-star convention: the secondary relative to the
+    primary, θ measured from north through east.  Gaia's ra_diff is a plain
+    RA difference, so it is multiplied by cos(Dec) here (checked against
+    gaia_source positions and Orb6 orbits)."""
+    import math
+    comp_ids = set()
+
+    # ── Physically bound resolved pairs ──
+    pairs = {}   # sid -> list of pair dicts
+    seen = set()
+    for m in got.get('rp1', []) + got.get('rp2', []):
+        p, s = m.get('source_id'), m.get('source_id_secondary')
+        if (p, s) in seen:
+            continue
+        seen.add((p, s))
+        dra, ddec, dec0 = _num(m.get('ra_diff')), _num(m.get('dec_diff')), _num(m.get('dec_primary'))
+        rho = theta = None
+        if None not in (dra, ddec, dec0):
+            x = dra * math.cos(math.radians(dec0)) * 3600.0
+            y = ddec * 3600.0
+            rho, theta = math.hypot(x, y), math.degrees(math.atan2(x, y)) % 360.0
+        for sid, role, comp in ((p, 'primary', s), (s, 'secondary', p)):
+            if sid in by_id:
+                pairs.setdefault(sid, []).append({
+                    'role': role, 'comp': comp or '', 'rho': rho, 'theta': theta,
+                    'sep_au': _num(m.get('separation_au')),
+                    'type': m.get('solution_type') or '',
+                    'dpmra': _num(m.get('pmra_diff')), 'dpmdec': _num(m.get('pmdec_diff')),
+                    # Catalog text, shown exactly as Gaia gives it:
+                    'sep_mas_txt': _fmt(m.get('separation')),
+                    'sep_au_txt': _fmt(m.get('separation_au')),
+                    'dpmra_txt': _fmt(m.get('pmra_diff')), 'dpmdec_txt': _fmt(m.get('pmdec_diff')),
+                    'dra_txt': _fmt(m.get('ra_diff')), 'ddec_txt': _fmt(m.get('dec_diff')),
+                })
+                if comp:
+                    comp_ids.add(comp)
+
+    # ── Chance-alignment (optical) pairs ──
+    optical = {}
+    seen = set()
+    for m in got.get('opt1', []) + got.get('opt2', []):
+        p, s = m.get('source_id'), m.get('source_id_secondary')
+        if (p, s) in seen:
+            continue
+        seen.add((p, s))
+        sep = _num(m.get('separation'))
+        for sid, comp in ((p, s), (s, p)):
+            if sid in by_id:
+                # (sort key, companion, catalog separation text in mas)
+                optical.setdefault(sid, []).append((sep, comp or '', _fmt(m.get('separation'))))
+
+    # ── Relative orbits ──
+    orbits = {}
+    seen = set()
+    t_now = _decimal_year_now()
+    for m in got.get('rpo1', []) + got.get('rpo2', []):
+        p, s = m.get('source_id'), m.get('source_id_secondary')
+        if (p, s) in seen:
+            continue
+        seen.add((p, s))
+        P = _num(m.get('period'))
+        a = _num(m.get('semi_major_axis'))
+        el = [_num(m.get(k)) for k in ('inclination', 'pos_ascending_node', 'eccentricity',
+                                       'arg_periastron', 't_periastron')]
+        o = {'P_d': P, 'P_yr': P / 365.25 if P else None, 'a': a / 1000.0 if a is not None else None,
+             'e': el[2], 'i': el[0], 'node': el[1], 'argp': el[3],
+             'T_yr': _GAIA4_REF_EPOCH + el[4] / 365.25 if el[4] is not None else None,
+             'm1': _num(m.get('mass_primary')), 'm2': _num(m.get('mass_secondary')),
+             'rho': None, 'theta': None, 'epoch': t_now, 'comp_p': p, 'comp_s': s,
+             'txt': {k: _fmt(m.get(k)) for k in (
+                 'period', 'semi_major_axis', 'eccentricity', 'inclination',
+                 'pos_ascending_node', 'arg_periastron', 't_periastron',
+                 'mass_primary', 'mass_secondary')}}
+        if None not in (o['P_yr'], o['a'], o['e'], o['i'], o['node'], o['argp'], o['T_yr']):
+            try:
+                o['rho'], o['theta'] = _orbit_rho_theta(o['P_yr'], o['a'], o['i'], o['node'],
+                                                        o['T_yr'], o['e'], o['argp'], t_now)
+            except Exception:
+                pass
+        for sid in (p, s):
+            if sid in by_id and sid not in orbits:
+                orbits[sid] = o
+
+    # ── Companion G magnitudes (from the results already in hand, else one lookup) ──
+    comp_g = {c: by_id[c].get('GMag', '') for c in comp_ids if c in by_id}
+    missing = [c for c in comp_ids if c not in comp_g and c.isdigit()]
+    if missing:
+        try:
+            for m in _gaia4_post(f"SELECT source_id, phot_g_mean_mag FROM gaiadr4.gaia_source "
+                                 f"WHERE source_id IN ({', '.join(missing)})",
+                                 maxrec=5000, timeout=60):
+                comp_g[m.get('source_id')] = _fmt(m.get('phot_g_mean_mag'))
+        except Exception as exc:
+            _log.warning(f'  ↳ Gaia DR4 companion magnitude lookup failed: {exc}')
+
+    def _f(v, f):
+        return format(v, f) if v is not None else ''
+
+    for sid, lst in pairs.items():
+        lst.sort(key=lambda d: d['rho'] if d['rho'] is not None else 1e9)
+        for d in lst:
+            d['compG'] = comp_g.get(d['comp'], '')
+        r, d = by_id[sid], lst[0]
+        r['_pairs']   = lst
+        r['RPCount']  = str(len(lst))
+        r['RPCompID'] = d['comp']
+        r['RPRole']   = d['role']
+        r['RPRho']    = d['sep_mas_txt']           # Gaia's separation (mas), exact
+        r['RPTheta']  = _f(d['theta'], '.1f')      # computed by SOQyT from Gaia's offsets
+        r['RPSepAU']  = d['sep_au_txt']
+        r['RPType']   = d['type']
+        r['RPdPMRA']  = d['dpmra_txt']
+        r['RPdPMDec'] = d['dpmdec_txt']
+        r['RPCompG']  = d['compG']
+
+    for sid, lst in optical.items():
+        lst.sort(key=lambda t: t[0] if t[0] is not None else 1e9)
+        r = by_id[sid]
+        r['_optical'] = lst
+        r['OptCount'] = str(len(lst))
+        r['OptCompID'] = lst[0][1]
+        r['OptSep']   = lst[0][2]                  # Gaia's separation (mas), exact
+
+    for sid, o in orbits.items():
+        r = by_id[sid]
+        if None not in (o['P_d'], o['a'], o['e'], o['i'], o['node'], o['argp'], o['T_yr']) \
+                and o['P_d'] > 0 and o['a'] > 0 and 0 <= o['e'] < 1:
+            r['_orbit_raw'] = {'P_d': o['P_d'], 'a': o['a'], 'e': o['e'], 'i': o['i'],
+                               'node': o['node'], 'argp': o['argp'],
+                               'T_jd': _julian_year_to_jd(o['T_yr']),
+                               'comp_p': o['comp_p'], 'comp_s': o['comp_s']}
+        r['RPOComp']   = o['comp_s'] if sid == o['comp_p'] else o['comp_p']
+        # Elements exactly as Gaia gives them, in Gaia's units.
+        t = o['txt']
+        r['RPOPeriod'] = t['period']                # days
+        r['RPOa']      = t['semi_major_axis']       # mas
+        r['RPOe']      = t['eccentricity']
+        r['RPOi']      = t['inclination']           # deg
+        r['RPONode']   = t['pos_ascending_node']    # deg
+        r['RPOArgP']   = t['arg_periastron']        # deg
+        r['RPOTperi']  = t['t_periastron']          # days from 2017.5
+        r['RPOM1']     = t['mass_primary']
+        r['RPOM2']     = t['mass_secondary']
+        r['RPORho']    = _f(o['rho'], '.3f')
+        r['RPOTheta']  = _f(o['theta'], '.1f')
+        r['RPOEpoch']  = _f(o['epoch'], '.2f')
+
+
+def _gaia4_finish(rows, ra_center=None, dec_center=None, status_callback=None):
+    results = _gaia_rows_to_results(rows, ra_center=ra_center, dec_center=dec_center)
+    if ra_center is not None:
+        results = _sort_by_dist(results)
+    return _gaia4_enrich(results, status_callback)
+
+
+def query_gaia4(ra_deg, dec_deg, radius_arcmin, status_callback, extra_cols=None):
+    """Coordinate-based Gaia DR4 query."""
+    if status_callback:
+        status_callback("Querying Gaia DR4...")
+    rows = _gaia4_cone_rows(ra_deg, dec_deg, radius_arcmin, extra_cols, maxrec=2000)
+    return _gaia4_finish(rows, ra_deg, dec_deg, status_callback)
+
+
+def query_gaia4_by_name(name, radius_arcmin, status_callback, extra_cols=None):
+    """Name-based Gaia DR4 query.
+
+    'Gaia DR4 N'          → direct DR4 source_id lookup
+    'Gaia DR3 N'          → DR4 source(s) matched to that DR3 ID (dr3_neighbourhood)
+    bare digits (≥10)     → try as a DR4 source_id, then as a DR3 source_id
+    anything else         → resolve via SIMBAD, then cone search
+    """
+    if status_callback:
+        status_callback("Querying Gaia DR4...")
+    clean = name.strip()
+    low = clean.lower()
+    dr4_id = dr3_id = None
+    if low.startswith('gaia dr4 ') and clean[9:].strip().isdigit():
+        dr4_id = int(clean[9:].strip())
+    elif low.startswith('gaia dr3 ') and clean[9:].strip().isdigit():
+        dr3_id = int(clean[9:].strip())
+    elif clean.isdigit() and len(clean) >= 10:
+        dr4_id = dr3_id = int(clean)
+
+    if dr4_id is not None:
+        rows = _gaia4_post(f"SELECT {_gaia4_select(extra_cols)} FROM gaiadr4.gaia_source "
+                           f"WHERE source_id = {dr4_id}", maxrec=10, timeout=60)
+        if rows:
+            return _gaia4_finish(rows, status_callback=status_callback)
+    if dr3_id is not None:
+        # dr3_neighbourhood is not indexed on dr3_source_id: searching it by
+        # DR3 ID alone runs past a minute.  Instead: the star's DR3 position
+        # (indexed) → a small DR4 cone around it (moved on by its proper
+        # motion from DR3's 2016.0 to DR4's epoch) → the neighbourhood rows of
+        # those DR4 sources (indexed on source_id), kept where they name this
+        # DR3 ID.  Each step takes a few seconds.
+        if status_callback:
+            status_callback("Gaia DR4: finding the DR3 star's position...")
+        d3 = _gaia4_post(f"SELECT ra, dec, pmra, pmdec FROM gaiadr3.gaia_source "
+                         f"WHERE source_id = {dr3_id}", maxrec=1, timeout=60)
+        if not d3:
+            return []
+        try:
+            ra3, dec3 = float(d3[0]['ra']), float(d3[0]['dec'])
+        except (KeyError, TypeError, ValueError):
+            return []
+        def _pm(k):
+            try: return float(d3[0].get(k))
+            except (TypeError, ValueError): return 0.0
+        dt = _GAIA4_REF_EPOCH - 2016.0
+        cosd = max(math.cos(math.radians(dec3)), 1e-6)
+        ra4  = ra3 + _pm('pmra') * dt / 3.6e6 / cosd
+        dec4 = dec3 + _pm('pmdec') * dt / 3.6e6
+        pm_tot = math.hypot(_pm('pmra'), _pm('pmdec'))      # mas/yr
+        r_arcsec = 3.0 + pm_tot * dt / 1000.0                # slack for PM errors
+        if status_callback:
+            status_callback("Querying Gaia DR4...")
+        cone = _gaia4_cone_rows(ra4, dec4, r_arcsec / 60.0, extra_cols, maxrec=200)
+        ids = [r['source_id'] for r in cone if str(r.get('source_id', '')).isdigit()]
+        if not ids:
+            return []
+        nbr = _gaia4_post(f"SELECT source_id FROM gaiadr4.dr3_neighbourhood "
+                          f"WHERE source_id IN ({', '.join(ids)}) "
+                          f"AND dr3_source_id = {dr3_id}", maxrec=50, timeout=60)
+        keep = {str(n.get('source_id')) for n in nbr}
+        rows = [r for r in cone if str(r.get('source_id')) in keep]
+        if not rows:
+            return []
+        res = _gaia4_finish(rows, status_callback=status_callback)
+        # Closest DR4 counterpart of the DR3 star first.
+        def _sep(r):
+            try: return float(r.get('DR3Sep_mas'))
+            except (TypeError, ValueError): return 1e12
+        return sorted(res, key=_sep)
+
+    if status_callback:
+        status_callback("Resolving name via SIMBAD for Gaia DR4...")
+    ra_deg, dec_deg = _resolve_name_simbad(name)
+    if ra_deg is None:
+        return []
+    rows = _gaia4_cone_rows(ra_deg, dec_deg, radius_arcmin, extra_cols, maxrec=200)
+    return _gaia4_finish(rows, ra_deg, dec_deg, status_callback)
 
 
 def query_gaia_by_name(name, radius_arcmin, status_callback, extra_cols=None):
@@ -1889,7 +2849,8 @@ WHERE ra  BETWEEN {ra_deg  - radius_deg} AND {ra_deg  + radius_deg}
 # NASA Exoplanet Archive queries
 # ──────────────────────────────────────────────────────────────
 
-NEA_TAP = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
+NEA_TAP    = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
+EXOFOP_URL = "https://exofop.ipac.caltech.edu/tess/download_toi.php"
 
 _NEA_SELECT_BASE = """
 pl_name, hostname, discoverymethod, disc_year, disc_facility,
@@ -1967,19 +2928,15 @@ def _parse_nea_csv(text):
         raise RuntimeError(f"NEA: {first[:300]}")
     reader = csv.DictReader(io.StringIO(text))
     return [{k.strip(): (v.strip() if v and v.strip() != '' else None)
-             for k, v in row.items()} for row in reader]
+             for k, v in row.items() if k is not None} for row in reader]
 
 
 def _nea_fmt_row(raw):
-    """Normalize a raw NEA CSV dict for display (numbers formatted to reasonable precision)."""
+    """Normalize a raw NEA CSV dict for display (values exactly as the archive gives them)."""
     def _fmt(v, decimals=3):
         if v is None:
             return ''
-        try:
-            f = float(v)
-            return f'{f:.{decimals}f}'
-        except (ValueError, TypeError):
-            return str(v)
+        return _raw(v)   # exact catalog text, never rounded
 
     return {
         'pl_name':        raw.get('pl_name') or '',
@@ -2068,6 +3025,791 @@ def query_nea(ra_deg, dec_deg, radius_arcmin, status_callback):
 
 
 # ──────────────────────────────────────────────────────────────
+# New catalog query stubs (v1.4.0) — full implementations TBD
+# ──────────────────────────────────────────────────────────────
+
+# ── CatalogUnavailableError ───────────────────────────────────
+# Raised by query functions whose data sources are confirmed unavailable.
+# _query_worker catches this and shows the "⚠ Catalog N/A" banner rather
+# than the misleading "✗ No results" banner.
+
+class CatalogUnavailableError(Exception):
+    pass
+
+
+# ── ASAS-SN Variable Stars ────────────────────────────────────
+
+def query_asassn(ra_deg, dec_deg, radius_arcmin, status_callback):
+    """ASAS-SN Variable Stars — VizieR II/366/catv2021 (combined AVSD catalog, Sep 2024)."""
+    if status_callback:
+        status_callback("Querying ASAS-SN Variable Stars...")
+    radius_deg = radius_arcmin / 60.0
+    adql = (f'SELECT "ASASSN-V", RAJ2000, DEJ2000, Type, Per, Vmag, Amp'
+            f' FROM "II/366/catv2021"'
+            f' WHERE CONTAINS(POINT(\'ICRS\', RAJ2000, DEJ2000),'
+            f' CIRCLE(\'ICRS\', {ra_deg}, {dec_deg}, {radius_deg})) = 1')
+    data = _vizier_post(adql)
+    results = []
+    for r in data:
+        def _f(v, d=4):
+            try: return _raw(v) if v is not None else ''
+            except: return ''
+        try: ra_f = float(r[1])
+        except: ra_f = None
+        try: dec_f = float(r[2])
+        except: dec_f = None
+        dist = arcsec_dist(ra_deg, dec_deg, ra_f, dec_f) if ra_f is not None else None
+        results.append({
+            'Name':        str(r[0]).strip() if r[0] else '',
+            'RA_hms':      deg_to_hms(ra_f),
+            'Dec_dms':     deg_to_dms(dec_f),
+            'VarType':     str(r[3]).strip() if len(r) > 3 and r[3] else '',
+            'Period':      _f(r[4] if len(r) > 4 else None),
+            'Vmag':        _f(r[5] if len(r) > 5 else None, 3),
+            'Amplitude':   _f(r[6] if len(r) > 6 else None, 3),
+            'Dist_arcsec': f"{dist:.1f}" if dist is not None else '',
+        })
+    return _sort_by_dist(results)
+
+
+def query_asassn_by_name(name, radius_arcmin, status_callback):
+    if status_callback:
+        status_callback("Resolving name for ASAS-SN...")
+    ra_deg, dec_deg = _resolve_name_simbad(name)
+    if ra_deg is None:
+        return []
+    return query_asassn(ra_deg, dec_deg, radius_arcmin, status_callback)
+
+
+# ── Pan-STARRS DR1 ────────────────────────────────────────────
+
+def query_panstarrs(ra_deg, dec_deg, radius_arcmin, status_callback):
+    """Pan-STARRS DR1 cone search — VizieR II/349/ps1."""
+    if status_callback:
+        status_callback("Querying Pan-STARRS DR1...")
+    radius_deg = radius_arcmin / 60.0
+    adql = (f'SELECT objID, RAJ2000, DEJ2000, gmag, rmag, imag, zmag, ymag,'
+            f' e_gmag, e_rmag, e_imag, e_zmag, e_ymag, Qual'
+            f' FROM "II/349/ps1"'
+            f' WHERE CONTAINS(POINT(\'ICRS\', RAJ2000, DEJ2000),'
+            f' CIRCLE(\'ICRS\', {ra_deg}, {dec_deg}, {radius_deg})) = 1')
+    data = _vizier_post(adql)
+    results = []
+    for r in data:
+        def _mag(v):
+            try: return _raw(v)
+            except: return ''
+        try: ra_f = float(r[1])
+        except: ra_f = None
+        try: dec_f = float(r[2])
+        except: dec_f = None
+        dist = arcsec_dist(ra_deg, dec_deg, ra_f, dec_f) if ra_f is not None else None
+        results.append({
+            'Name':        str(r[0]).strip() if r[0] else '',
+            'RA_hms':      deg_to_hms(ra_f),
+            'Dec_dms':     deg_to_dms(dec_f),
+            'gmag':        _mag(r[3]  if len(r) > 3  else None),
+            'rmag':        _mag(r[4]  if len(r) > 4  else None),
+            'imag':        _mag(r[5]  if len(r) > 5  else None),
+            'zmag':        _mag(r[6]  if len(r) > 6  else None),
+            'ymag':        _mag(r[7]  if len(r) > 7  else None),
+            'e_gmag':      _mag(r[8]  if len(r) > 8  else None),
+            'e_rmag':      _mag(r[9]  if len(r) > 9  else None),
+            'e_imag':      _mag(r[10] if len(r) > 10 else None),
+            'e_zmag':      _mag(r[11] if len(r) > 11 else None),
+            'e_ymag':      _mag(r[12] if len(r) > 12 else None),
+            'Qual':        str(r[13]).strip() if len(r) > 13 and r[13] else '',
+            'Dist_arcsec': f"{dist:.1f}" if dist is not None else '',
+        })
+    return _sort_by_dist(results)
+
+
+def query_panstarrs_by_name(name, radius_arcmin, status_callback):
+    if status_callback:
+        status_callback("Resolving name for Pan-STARRS...")
+    ra_deg, dec_deg = _resolve_name_simbad(name)
+    if ra_deg is None:
+        return []
+    return query_panstarrs(ra_deg, dec_deg, radius_arcmin, status_callback)
+
+
+# ── SkyMapper DR1.1 ───────────────────────────────────────────
+
+def query_skymapper(ra_deg, dec_deg, radius_arcmin, status_callback):
+    """SkyMapper Southern Sky Survey DR1.1 (Wolf et al. 2018) — VizieR II/358/smss."""
+    if status_callback:
+        status_callback("Querying SkyMapper DR1.1...")
+    radius_deg = radius_arcmin / 60.0
+    adql = (f'SELECT ObjectId, RAICRS, DEICRS, gPSF, rPSF, iPSF, uPSF, zPSF,'
+            f' e_gPSF, e_rPSF, e_iPSF, e_uPSF, e_zPSF'
+            f' FROM "II/358/smss"'
+            f' WHERE CONTAINS(POINT(\'ICRS\', RAICRS, DEICRS),'
+            f' CIRCLE(\'ICRS\', {ra_deg}, {dec_deg}, {radius_deg})) = 1')
+    data = _vizier_post(adql)
+    results = []
+    for r in data:
+        def _mag(v):
+            try: return _raw(v)
+            except: return ''
+        try: ra_f = float(r[1])
+        except: ra_f = None
+        try: dec_f = float(r[2])
+        except: dec_f = None
+        dist = arcsec_dist(ra_deg, dec_deg, ra_f, dec_f) if ra_f is not None else None
+        results.append({
+            'Name':        str(r[0]).strip() if r[0] else '',
+            'RA_hms':      deg_to_hms(ra_f),
+            'Dec_dms':     deg_to_dms(dec_f),
+            'gmag':        _mag(r[3]  if len(r) > 3  else None),
+            'rmag':        _mag(r[4]  if len(r) > 4  else None),
+            'imag':        _mag(r[5]  if len(r) > 5  else None),
+            'umag':        _mag(r[6]  if len(r) > 6  else None),
+            'zmag':        _mag(r[7]  if len(r) > 7  else None),
+            'e_gmag':      _mag(r[8]  if len(r) > 8  else None),
+            'e_rmag':      _mag(r[9]  if len(r) > 9  else None),
+            'e_imag':      _mag(r[10] if len(r) > 10 else None),
+            'e_umag':      _mag(r[11] if len(r) > 11 else None),
+            'e_zmag':      _mag(r[12] if len(r) > 12 else None),
+            'Dist_arcsec': f"{dist:.1f}" if dist is not None else '',
+        })
+    return _sort_by_dist(results)
+
+
+def query_skymapper_by_name(name, radius_arcmin, status_callback):
+    if status_callback:
+        status_callback("Resolving name for SkyMapper...")
+    ra_deg, dec_deg = _resolve_name_simbad(name)
+    if ra_deg is None:
+        return []
+    return query_skymapper(ra_deg, dec_deg, radius_arcmin, status_callback)
+
+
+# ── SDSS DR17 ─────────────────────────────────────────────────
+
+SDSS_SQL_URL = "https://skyserver.sdss.org/dr17/SkyServerWS/SearchTools/SqlSearch"
+
+def query_sdss(ra_deg, dec_deg, radius_arcmin, status_callback):
+    """SDSS DR17 photometry — SDSS SkyServer SQL API (cone via fGetNearbyObjEq)."""
+    if status_callback:
+        status_callback("Querying SDSS DR17...")
+    sql = (f"SELECT p.objID, p.ra, p.dec, p.u, p.g, p.r, p.i, p.z,"
+           f" p.err_u, p.err_g, p.err_r, p.err_i, p.err_z, p.type"
+           f" FROM dbo.fGetNearbyObjEq({ra_deg},{dec_deg},{radius_arcmin}) n"
+           f" JOIN PhotoPrimary p ON n.ObjID = p.ObjID")
+    r = _http_get(SDSS_SQL_URL, params={'cmd': sql, 'format': 'csv'}, timeout=60)
+    r.raise_for_status()
+    rows = _parse_nea_csv(r.text)
+    results = []
+    for row in rows:
+        def _mag(v):
+            try: return _raw(v)
+            except: return ''
+        try: ra_f  = float(row.get('ra')  or 0)
+        except: ra_f = None
+        try: dec_f = float(row.get('dec') or 0)
+        except: dec_f = None
+        dist = arcsec_dist(ra_deg, dec_deg, ra_f, dec_f) if ra_f is not None else None
+        cl_raw = str(row.get('type') or '').strip()
+        cl_label = {'6': 'Star', '3': 'Galaxy'}.get(cl_raw, cl_raw)
+        results.append({
+            'Name':        str(row.get('objID') or '').strip(),
+            'RA_hms':      deg_to_hms(ra_f),
+            'Dec_dms':     deg_to_dms(dec_f),
+            'umag':        _mag(row.get('u')),
+            'gmag':        _mag(row.get('g')),
+            'rmag':        _mag(row.get('r')),
+            'imag':        _mag(row.get('i')),
+            'zmag':        _mag(row.get('z')),
+            'e_umag':      _mag(row.get('err_u')),
+            'e_gmag':      _mag(row.get('err_g')),
+            'e_rmag':      _mag(row.get('err_r')),
+            'e_imag':      _mag(row.get('err_i')),
+            'e_zmag':      _mag(row.get('err_z')),
+            'Class':       cl_label,
+            'Dist_arcsec': f"{dist:.1f}" if dist is not None else '',
+        })
+    return _sort_by_dist(results)
+
+
+def query_sdss_by_name(name, radius_arcmin, status_callback):
+    if status_callback:
+        status_callback("Resolving name for SDSS...")
+    ra_deg, dec_deg = _resolve_name_simbad(name)
+    if ra_deg is None:
+        return []
+    return query_sdss(ra_deg, dec_deg, radius_arcmin, status_callback)
+
+
+# ── GALEX AIS ─────────────────────────────────────────────────
+
+def query_galex(ra_deg, dec_deg, radius_arcmin, status_callback):
+    """GALEX All-Sky Imaging Survey — VizieR II/335/galex_ais."""
+    if status_callback:
+        status_callback("Querying GALEX AIS...")
+    radius_deg = radius_arcmin / 60.0
+    adql = (f'SELECT objid, RAJ2000, DEJ2000, NUVmag, FUVmag, e_NUVmag, e_FUVmag'
+            f' FROM "II/335/galex_ais"'
+            f' WHERE CONTAINS(POINT(\'ICRS\', RAJ2000, DEJ2000),'
+            f' CIRCLE(\'ICRS\', {ra_deg}, {dec_deg}, {radius_deg})) = 1')
+    data = _vizier_post(adql)
+    results = []
+    for r in data:
+        def _mag(v):
+            try: return _raw(v)
+            except: return ''
+        try: ra_f = float(r[1])
+        except: ra_f = None
+        try: dec_f = float(r[2])
+        except: dec_f = None
+        dist = arcsec_dist(ra_deg, dec_deg, ra_f, dec_f) if ra_f is not None else None
+        results.append({
+            'Name':        str(r[0]).strip() if r[0] else '',
+            'RA_hms':      deg_to_hms(ra_f),
+            'Dec_dms':     deg_to_dms(dec_f),
+            'NUVmag':      _mag(r[3] if len(r) > 3 else None),
+            'FUVmag':      _mag(r[4] if len(r) > 4 else None),
+            'e_NUVmag':    _mag(r[5] if len(r) > 5 else None),
+            'e_FUVmag':    _mag(r[6] if len(r) > 6 else None),
+            'Dist_arcsec': f"{dist:.1f}" if dist is not None else '',
+        })
+    return _sort_by_dist(results)
+
+
+def query_galex_by_name(name, radius_arcmin, status_callback):
+    if status_callback:
+        status_callback("Resolving name for GALEX...")
+    ra_deg, dec_deg = _resolve_name_simbad(name)
+    if ra_deg is None:
+        return []
+    return query_galex(ra_deg, dec_deg, radius_arcmin, status_callback)
+
+
+# ── ROSAT All-Sky Survey ──────────────────────────────────────
+
+def query_rosat(ra_deg, dec_deg, radius_arcmin, status_callback):
+    """ROSAT All-Sky Survey Bright Source Catalog — VizieR IX/10A."""
+    if status_callback:
+        status_callback("Querying ROSAT All-Sky Survey...")
+    radius_deg = radius_arcmin / 60.0
+    adql = (f'SELECT "1RXS", RAJ2000, DEJ2000, "Count", e_Count, HR1, HR2, PosErr, Exp'
+            f' FROM "IX/10A/1rxs"'
+            f' WHERE CONTAINS(POINT(\'ICRS\', RAJ2000, DEJ2000),'
+            f' CIRCLE(\'ICRS\', {ra_deg}, {dec_deg}, {radius_deg})) = 1')
+    data = _vizier_post(adql)
+    results = []
+    for r in data:
+        def _f(v, d=3):
+            try: return _raw(v) if v is not None else ''
+            except: return ''
+        try: ra_f = float(r[1])
+        except: ra_f = None
+        try: dec_f = float(r[2])
+        except: dec_f = None
+        dist = arcsec_dist(ra_deg, dec_deg, ra_f, dec_f) if ra_f is not None else None
+        results.append({
+            'Name':        str(r[0]).strip() if r[0] else '',
+            'RA_hms':      deg_to_hms(ra_f),
+            'Dec_dms':     deg_to_dms(dec_f),
+            'Count':       _f(r[3] if len(r) > 3 else None, 4),
+            'e_Count':     _f(r[4] if len(r) > 4 else None, 4),
+            'HR1':         _f(r[5] if len(r) > 5 else None, 2),
+            'HR2':         _f(r[6] if len(r) > 6 else None, 2),
+            'PosErr':      _f(r[7] if len(r) > 7 else None, 1),
+            'Exp':         _f(r[8] if len(r) > 8 else None, 0),
+            'Dist_arcsec': f"{dist:.1f}" if dist is not None else '',
+        })
+    return _sort_by_dist(results)
+
+
+def query_rosat_by_name(name, radius_arcmin, status_callback):
+    if status_callback:
+        status_callback("Resolving name for ROSAT...")
+    ra_deg, dec_deg = _resolve_name_simbad(name)
+    if ra_deg is None:
+        return []
+    return query_rosat(ra_deg, dec_deg, radius_arcmin, status_callback)
+
+
+# ── ZTF Data Release ──────────────────────────────────────────
+
+IRSA_TAP = "https://irsa.ipac.caltech.edu/TAP/sync"
+
+def query_ztf(ra_deg, dec_deg, radius_arcmin, status_callback):
+    """ZTF DR mean photometry + variability stats — IRSA TAP."""
+    if status_callback:
+        status_callback("Querying ZTF Data Release...")
+    radius_deg = radius_arcmin / 60.0
+    # Table: ztf_objects_dr24 (no schema prefix for IRSA ADQL)
+    # Columns confirmed from tap_schema: oid, ra, dec, fid (1=g,2=r,3=i),
+    #   medianmag, ngoodobsrel
+    adql = (f'SELECT oid, ra, dec, fid, medianmag, ngoodobsrel'
+            f' FROM ztf_objects_dr24'
+            f' WHERE CONTAINS(POINT(\'ICRS\', ra, dec),'
+            f' CIRCLE(\'ICRS\', {ra_deg}, {dec_deg}, {radius_deg})) = 1')
+    params = {'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'votable', 'QUERY': adql}
+    r = _http_post(IRSA_TAP, data=params, timeout=60)
+    raw = _parse_votable(r.text, service='IRSA/ZTF')
+    # raw is a list of row-lists: [oid, ra, dec, fid, medianmag, ngoodobsrel]
+    rows = [{'oid': str(d[0] or ''), 'ra': d[1], 'dec': d[2],
+             'fid': str(d[3] or ''), 'medianmag': d[4],
+             'ngoodobsrel': d[5]}
+            for d in raw]
+
+    # Pivot per-filter rows into one row per sky position
+    by_pos = {}
+    for row in rows:
+        try: ra_f  = float(row.get('ra')  or 0)
+        except: continue
+        try: dec_f = float(row.get('dec') or 0)
+        except: continue
+        key = (round(ra_f, 4), round(dec_f, 4))
+        if key not in by_pos:
+            by_pos[key] = {'oid': row.get('oid', ''), 'ra': ra_f, 'dec': dec_f,
+                           'gmag': '', 'rmag': '', 'imag': '',
+                           'gnobs': '', 'rnobs': '', 'inobs': ''}
+        def _f(v, d=3):
+            try: return _raw(v) if v is not None else ''
+            except: return ''
+        fid = str(row.get('fid', '')).strip()
+        mag  = _f(row.get('medianmag'))
+        nobs = str(int(float(row['ngoodobsrel']))) if row.get('ngoodobsrel') else ''
+        if fid == '1':
+            by_pos[key].update({'gmag': mag, 'gnobs': nobs})
+        elif fid == '2':
+            by_pos[key].update({'rmag': mag, 'rnobs': nobs})
+        elif fid == '3':
+            by_pos[key].update({'imag': mag, 'inobs': nobs})
+
+    results = []
+    for d in by_pos.values():
+        dist = arcsec_dist(ra_deg, dec_deg, d['ra'], d['dec']) if ra_deg is not None else None
+        results.append({
+            'Name':        str(d['oid']),
+            'RA_hms':      deg_to_hms(d['ra']),
+            'Dec_dms':     deg_to_dms(d['dec']),
+            'gmag':        d['gmag'],
+            'rmag':        d['rmag'],
+            'imag':        d['imag'],
+            'gnobs':       d['gnobs'],
+            'rnobs':       d['rnobs'],
+            'inobs':       d['inobs'],
+            'Dist_arcsec': f"{dist:.1f}" if dist is not None else '',
+        })
+    return _sort_by_dist(results)
+
+
+def query_ztf_by_name(name, radius_arcmin, status_callback):
+    if status_callback:
+        status_callback("Resolving name for ZTF...")
+    ra_deg, dec_deg = _resolve_name_simbad(name)
+    if ra_deg is None:
+        return []
+    return query_ztf(ra_deg, dec_deg, radius_arcmin, status_callback)
+
+
+
+# ── TESS TOI ─────────────────────────────────────────────────
+
+def _fmt_tess_toi_rows(rows, ra_center, dec_center):
+    """Format raw NEA toi CSV rows into display dicts."""
+    results = []
+    for row in rows:
+        try:    ra_f  = float(row.get('ra') or '')
+        except: ra_f  = None
+        try:    dec_f = float(row.get('dec') or '')
+        except: dec_f = None
+        dist = arcsec_dist(ra_center, dec_center, ra_f, dec_f) \
+               if (ra_f is not None and ra_center is not None) else None
+        def _f(k, d=3):
+            v = row.get(k)
+            if not v: return ''
+            try:    return _raw(v)
+            except: return str(v)
+        results.append({
+            'Name':         row.get('toi') or '',
+            'TIC':          row.get('tid') or '',
+            'RA_hms':       deg_to_hms(ra_f),
+            'Dec_dms':      deg_to_dms(dec_f),
+            'Tmag':         _f('st_tmag', 2),
+            'Period':       _f('pl_orbper', 5),
+            'Depth_ppm':    _f('pl_trandep', 1),
+            'Duration_hr':  _f('pl_trandurh', 2),
+            'TransitEpoch': _f('pl_tranmid', 4),
+            'Disp':         row.get('tfopwg_disp') or '',
+            'Sectors':      row.get('sectors') or '',
+            'Dist_arcsec':  f"{dist:.1f}" if dist is not None else '',
+        })
+    return _sort_by_dist(results) if ra_center is not None else results
+
+
+def query_tess_toi(ra_deg, dec_deg, radius_arcmin, status_callback):
+    """TESS Objects of Interest — NEA TAP, table toi."""
+    if status_callback:
+        status_callback("Querying TESS TOI (NASA Exoplanet Archive)...")
+    r = radius_arcmin / 60.0
+    adql = (f"SELECT toi, tid, toipfx, ra, dec, st_tmag,"
+            f" pl_orbper, pl_trandep, pl_trandurh, pl_tranmid, tfopwg_disp, sectors"
+            f" FROM toi"
+            f" WHERE ra BETWEEN {ra_deg - r} AND {ra_deg + r}"
+            f" AND dec BETWEEN {dec_deg - r} AND {dec_deg + r}")
+    params = {'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'csv', 'QUERY': adql}
+    resp = _http_post(NEA_TAP, data=params, timeout=60)
+    resp.raise_for_status()
+    return _fmt_tess_toi_rows(_parse_nea_csv(resp.text), ra_deg, dec_deg)
+
+
+def query_tess_toi_by_name(name, status_callback):
+    """TESS TOI — search NEA toi table by TOI number prefix or host name."""
+    if status_callback:
+        status_callback("Querying TESS TOI (NASA Exoplanet Archive)...")
+    import re as _re
+    # Match "TOI-660", "TOI 660", "TOI-660.01", "660", "660.01"
+    m = _re.match(r'^(?:TOI[-\s]*)?(\d+(?:\.\d+)?)$', name.strip(), _re.IGNORECASE)
+    if m:
+        num = m.group(1)
+        if '.' in num:
+            # Specific candidate e.g. "660.01" — exact char match
+            where = f"toi = '{num}'"
+        else:
+            # Host prefix e.g. "660" — all candidates for that host
+            where = f"toipfx = '{int(num)}'"
+    else:
+        safe = name.replace("'", "''").upper()
+        where = f"UPPER(toipfx) = '{safe}'"
+    adql = (f"SELECT toi, tid, toipfx, ra, dec, st_tmag,"
+            f" pl_orbper, pl_trandep, pl_trandurh, pl_tranmid, tfopwg_disp, sectors"
+            f" FROM toi WHERE {where}")
+    params = {'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'csv', 'QUERY': adql}
+    resp = _http_post(NEA_TAP, data=params, timeout=60)
+    resp.raise_for_status()
+    return _fmt_tess_toi_rows(_parse_nea_csv(resp.text), None, None)
+
+
+# ── Kepler / K2 KOI ──────────────────────────────────────────
+
+def _fmt_koi_rows(rows, ra_center, dec_center, table):
+    """Format KOI or K2 rows into display dicts."""
+    results = []
+    for row in rows:
+        try:    ra_f  = float(row.get('ra') or '')
+        except: ra_f  = None
+        try:    dec_f = float(row.get('dec') or '')
+        except: dec_f = None
+        dist = arcsec_dist(ra_center, dec_center, ra_f, dec_f) \
+               if (ra_f is not None and ra_center is not None) else None
+        def _f(k, d=5):
+            v = row.get(k)
+            if not v: return ''
+            try:    return _raw(v)
+            except: return str(v)
+        if table == 'koi':
+            koi_n = row.get('kepoi_name') or ''
+            kep_n = row.get('kepler_name') or ''
+            name_val = f"{koi_n} ({kep_n})" if kep_n else koi_n
+            disp         = row.get('koi_disposition') or ''
+            period       = _f('koi_period')
+            transit_epoch= _f('koi_time0bk', 4)
+            depth_ppm    = _f('koi_depth', 1)
+            planet_rad   = _f('koi_prad', 2)
+        else:   # k2 — k2pandc columns
+            k2_n  = row.get('k2_name') or ''
+            epic_n = row.get('epic_candname') or ''
+            name_val = f"{epic_n} ({k2_n})" if k2_n else epic_n
+            disp         = row.get('disposition') or ''
+            period       = _f('pl_orbper')
+            transit_epoch= ''
+            depth_ppm    = ''
+            planet_rad   = _f('pl_rade', 2)
+        results.append({
+            'Name':         name_val,
+            'RA_hms':       deg_to_hms(ra_f),
+            'Dec_dms':      deg_to_dms(dec_f),
+            'Period':       period,
+            'TransitEpoch': transit_epoch,
+            'Depth_ppm':    depth_ppm,
+            'PlanetRad':    planet_rad,
+            'Disp':         disp,
+            'Dist_arcsec':  f"{dist:.1f}" if dist is not None else '',
+        })
+    return results
+
+
+def query_kepler_koi(ra_deg, dec_deg, radius_arcmin, status_callback):
+    """Kepler KOI + K2 candidates — NEA TAP tables CUMULATIVE and k2pandc."""
+    if status_callback:
+        status_callback("Querying Kepler/K2 (NASA Exoplanet Archive)...")
+    r = radius_arcmin / 60.0
+    results = []
+    for table, sel, period_col, disp_col, table_key in [
+        ('CUMULATIVE',
+         'kepoi_name, kepler_name, ra, dec, koi_time0bk, koi_depth, koi_prad',
+         'koi_period', 'koi_disposition', 'koi'),
+        ('k2pandc',
+         'epic_candname, k2_name, ra, dec, pl_rade',
+         'pl_orbper', 'disposition', 'k2'),
+    ]:
+        adql = (f"SELECT {sel}, {period_col}, {disp_col} FROM {table}"
+                f" WHERE ra BETWEEN {ra_deg - r} AND {ra_deg + r}"
+                f" AND dec BETWEEN {dec_deg - r} AND {dec_deg + r}")
+        params = {'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'csv', 'QUERY': adql}
+        try:
+            resp = _http_post(NEA_TAP, data=params, timeout=60)
+            resp.raise_for_status()
+            results += _fmt_koi_rows(_parse_nea_csv(resp.text), ra_deg, dec_deg, table_key)
+        except Exception as e:
+            _log.warning(f'query_kepler_koi: {table} sub-query failed: {e}')
+    return _sort_by_dist(results)
+
+
+def query_kepler_koi_by_name(name, status_callback):
+    """Kepler/K2 — search by KOI/EPIC designation or planet name."""
+    if status_callback:
+        status_callback("Querying Kepler/K2 (NASA Exoplanet Archive)...")
+    safe = name.replace("'", "''")
+    results = []
+    # Kepler KOI — CUMULATIVE table; kepoi_name like "K00001.01", kepler_name like "Kepler-1 b"
+    adql = (f"SELECT kepoi_name, kepler_name, ra, dec,"
+            f" koi_period, koi_disposition, koi_time0bk, koi_depth, koi_prad"
+            f" FROM CUMULATIVE"
+            f" WHERE kepoi_name LIKE '%{safe}%'"
+            f" OR kepler_name LIKE '%{safe}%'")
+    params = {'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'csv', 'QUERY': adql}
+    try:
+        resp = _http_post(NEA_TAP, data=params, timeout=60)
+        resp.raise_for_status()
+        results += _fmt_koi_rows(_parse_nea_csv(resp.text), None, None, 'koi')
+    except Exception as e:
+        _log.warning(f'query_kepler_koi_by_name: CUMULATIVE query failed: {e}')
+    # K2 candidates — k2pandc table
+    adql2 = (f"SELECT epic_candname, k2_name, ra, dec, pl_orbper, disposition, pl_rade"
+             f" FROM k2pandc"
+             f" WHERE epic_candname LIKE '%{safe}%'"
+             f" OR k2_name LIKE '%{safe}%'")
+    params2 = {'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'csv', 'QUERY': adql2}
+    try:
+        resp2 = _http_post(NEA_TAP, data=params2, timeout=60)
+        resp2.raise_for_status()
+        results += _fmt_koi_rows(_parse_nea_csv(resp2.text), None, None, 'k2')
+    except Exception as e:
+        _log.warning(f'query_kepler_koi_by_name: k2pandc query failed: {e}')
+    return results
+
+
+# ── TESS TIC ─────────────────────────────────────────────────
+
+def query_tess_tic(ra_deg, dec_deg, radius_arcmin, status_callback):
+    """TESS Input Catalog v8.2 — VizieR IV/39/tic82."""
+    if status_callback:
+        status_callback("Querying TESS TIC (VizieR)...")
+    radius_deg = radius_arcmin / 60.0
+    adql = (f'SELECT TIC, RAJ2000, DEJ2000, Tmag, e_Tmag, Teff, logg, Rad, Mass, Dist, Ncont'
+            f' FROM "IV/39/tic82"'
+            f' WHERE CONTAINS(POINT(\'ICRS\', RAJ2000, DEJ2000),'
+            f' CIRCLE(\'ICRS\', {ra_deg}, {dec_deg}, {radius_deg})) = 1')
+    raw = _vizier_post(adql)
+    # raw: [[TIC, RAJ2000, DEJ2000, Tmag, e_Tmag, Teff, logg, Rad, Mass, Dist, Ncont], ...]
+    results = []
+    for d in raw:
+        try:    ra_f  = float(d[1]) if d[1] is not None else None
+        except: ra_f  = None
+        try:    dec_f = float(d[2]) if d[2] is not None else None
+        except: dec_f = None
+        dist = arcsec_dist(ra_deg, dec_deg, ra_f, dec_f) if ra_f is not None else None
+        def _f(v, decimals=2):
+            if v is None: return ''
+            try:    return _raw(v)
+            except: return ''
+        results.append({
+            'Name':        str(d[0]) if d[0] is not None else '',
+            'RA_hms':      deg_to_hms(ra_f),
+            'Dec_dms':     deg_to_dms(dec_f),
+            'Tmag':        _f(d[3], 3),
+            'e_Tmag':      _f(d[4], 3),
+            'Teff':        _f(d[5], 0),
+            'logg':        _f(d[6], 3),
+            'Radius':      _f(d[7], 3),
+            'Mass':        _f(d[8], 3),
+            'Dist_pc':     _f(d[9], 1),
+            'Ncont':       str(int(d[10])) if d[10] is not None else '',
+            'Dist_arcsec': f"{dist:.1f}" if dist is not None else '',
+        })
+    return _sort_by_dist(results)
+
+
+def query_tess_tic_by_name(name, radius_arcmin, status_callback):
+    """TESS TIC by name — resolve via SIMBAD then cone search."""
+    if status_callback:
+        status_callback("Resolving name for TESS TIC...")
+    ra_deg, dec_deg = _resolve_name_simbad(name)
+    if ra_deg is None:
+        return []
+    return query_tess_tic(ra_deg, dec_deg, radius_arcmin, status_callback)
+
+
+# ── ExoFOP-TESS ───────────────────────────────────────────────
+
+def _exofop_fetch_all(status_callback):
+    """Download the full ExoFOP TOI list CSV. Returns list of dicts."""
+    if status_callback:
+        status_callback("Downloading ExoFOP TOI list...")
+    resp = _http_get(EXOFOP_URL, params={'sort': 'toi', 'output': 'csv'}, timeout=60)
+    resp.raise_for_status()
+    rows = _parse_nea_csv(resp.text)
+    if rows:
+        _log.debug(f'ExoFOP columns ({len(rows[0])}): {list(rows[0].keys())}')
+    return rows
+
+
+def _fmt_exofop_rows(rows, ra_center, dec_center):
+    """Format ExoFOP CSV rows into display dicts.
+    RA/Dec are stored as sexagesimal strings (HH:MM:SS.ss / ±DD:MM:SS.s) in the CSV.
+    """
+    results = []
+    for row in rows:
+        # ExoFOP column names have spaces; strip for safety
+        row_s = {k.strip(): v for k, v in row.items() if k}
+        # RA/Dec: stored as HH:MM:SS / ±DD:MM:SS — use parse_ra/parse_dec
+        ra_f  = parse_ra(row_s.get('RA') or row_s.get('RA (deg)'))
+        dec_f = parse_dec(row_s.get('Dec') or row_s.get('Dec (deg)'))
+        dist = arcsec_dist(ra_center, dec_center, ra_f, dec_f) \
+               if (ra_f is not None and ra_center is not None) else None
+        def _f(*keys, d=3):
+            for k in keys:
+                v = row_s.get(k)
+                if v:
+                    try:    return _raw(v)
+                    except: return str(v)
+            return ''
+        results.append({
+            'Name':        row_s.get('TOI') or '',
+            'TIC':         row_s.get('TIC ID') or '',
+            'RA_hms':      deg_to_hms(ra_f),
+            'Dec_dms':     deg_to_dms(dec_f),
+            'Tmag':        _f('TESS Mag', d=2),
+            'Period':      _f('Period (days)', d=5),
+            'Depth_ppm':   _f('Transit Depth (ppm)', d=1),
+            'Duration_hr': _f('Duration (hrs)', d=2),
+            'Disp':        row_s.get('TFOPWG Disposition') or '',
+            'PlanetRad':   _f('Planet Radius (R_Earth)', d=2),
+            'Sectors':     row_s.get('Sectors') or '',
+            'Dist_arcsec': f"{dist:.1f}" if dist is not None else '',
+        })
+    return _sort_by_dist(results) if ra_center is not None else results
+
+
+def query_exofop(ra_deg, dec_deg, radius_arcmin, status_callback):
+    """ExoFOP-TESS — download TOI list and filter by coordinate proximity."""
+    all_rows = _exofop_fetch_all(status_callback)
+    nearby = []
+    for row in all_rows:
+        row_s = {k.strip(): v for k, v in row.items() if k}
+        # RA/Dec are stored as HH:MM:SS / ±DD:MM:SS in the ExoFOP CSV
+        ra_f  = parse_ra(row_s.get('RA') or row_s.get('RA (deg)'))
+        dec_f = parse_dec(row_s.get('Dec') or row_s.get('Dec (deg)'))
+        if ra_f is None or dec_f is None:
+            continue
+        dist = arcsec_dist(ra_deg, dec_deg, ra_f, dec_f)
+        if dist is not None and dist <= radius_arcmin * 60:
+            nearby.append(row)
+    return _fmt_exofop_rows(nearby, ra_deg, dec_deg)
+
+
+def query_exofop_by_name(name, status_callback):
+    """ExoFOP-TESS — download TOI list and filter by TOI prefix or TIC ID."""
+    import re as _re
+    all_rows = _exofop_fetch_all(status_callback)
+    m = _re.match(r'^(?:TOI[-\s]*)?(\d+(?:\.\d+)?)$', name.strip(), _re.IGNORECASE)
+    matched = []
+    if m:
+        num_str = m.group(1)
+        for row in all_rows:
+            row_s = {k.strip(): v for k, v in row.items() if k}
+            toi_val = (row_s.get('TOI') or '').strip()
+            if '.' in num_str:
+                if toi_val == num_str:
+                    matched.append(row)
+            else:
+                # match all sub-candidates e.g. "660.01", "660.02"
+                try:
+                    if int(float(toi_val)) == int(num_str):
+                        matched.append(row)
+                except (ValueError, TypeError):
+                    pass
+    else:
+        # Try TIC ID match
+        safe = name.strip().upper()
+        for row in all_rows:
+            row_s = {k.strip(): v for k, v in row.items() if k}
+            if (row_s.get('TIC ID') or '').strip().upper() == safe:
+                matched.append(row)
+    return _fmt_exofop_rows(matched, None, None)
+
+
+# ── LAMOST DR11 ───────────────────────────────────────────────
+
+def query_lamost(ra_deg, dec_deg, radius_arcmin, status_callback):
+    """LAMOST DR11 stellar parameters catalog — VizieR V/162/dr11sl.
+
+    Covers A/F/G/K stars with Teff, log g, [Fe/H], RV, [α/Fe], v sin i.
+    Columns with special characters ([Fe/H], e_[Fe/H]) must be double-quoted in ADQL.
+    """
+    if status_callback:
+        status_callback("Querying LAMOST DR11...")
+    radius_deg = radius_arcmin / 60.0
+    adql = (
+        f'SELECT ObsID, Target, RAJ2000, DEJ2000, subClass,'
+        f' Teff, e_Teff, logg, e_logg, "[Fe/H]", "e_[Fe/H]",'
+        f' RV, e_RV, alpha, e_alpha, vsini, snrg, GaiaDR3, "Gmag"'
+        f' FROM "V/162/dr11sl"'
+        f' WHERE CONTAINS(POINT(\'ICRS\', RAJ2000, DEJ2000),'
+        f' CIRCLE(\'ICRS\', {ra_deg}, {dec_deg}, {radius_deg})) = 1'
+    )
+    data = _vizier_post(adql)
+    results = []
+    for r in data:
+        def _f(v, d=3):
+            try: return _raw(v) if v is not None else ''
+            except: return ''
+        try: ra_f  = float(r[2])
+        except: ra_f  = None
+        try: dec_f = float(r[3])
+        except: dec_f = None
+        dist = arcsec_dist(ra_deg, dec_deg, ra_f, dec_f) if ra_f is not None else None
+        results.append({
+            'Name':       str(r[0]).strip() if r[0] else '',   # ObsID
+            'Target':     str(r[1]).strip() if r[1] else '',
+            'RA_hms':     deg_to_hms(ra_f),
+            'Dec_dms':    deg_to_dms(dec_f),
+            'SubClass':   str(r[4]).strip() if r[4] else '',
+            'Teff':       _f(r[5],  0),
+            'e_Teff':     _f(r[6],  0),
+            'logg':       _f(r[7],  3),
+            'e_logg':     _f(r[8],  3),
+            'FeH':        _f(r[9],  3),   # [Fe/H]
+            'e_FeH':      _f(r[10], 3),
+            'RV':         _f(r[11], 2),
+            'e_RV':       _f(r[12], 2),
+            'Alpha':      _f(r[13], 3),   # [α/Fe]
+            'e_Alpha':    _f(r[14], 3),
+            'vsini':      _f(r[15], 1),
+            'snrg':       _f(r[16], 1),
+            'GaiaDR3':    str(r[17]).strip() if r[17] else '',
+            'Gmag':       _f(r[18], 3),
+            'Dist_arcsec': f"{dist:.1f}" if dist is not None else '',
+        })
+    return _sort_by_dist(results)
+
+
+def query_lamost_by_name(name, radius_arcmin, status_callback):
+    if status_callback:
+        status_callback("Resolving name for LAMOST...")
+    ra_deg, dec_deg = _resolve_name_simbad(name)
+    if ra_deg is None:
+        return []
+    return query_lamost(ra_deg, dec_deg, radius_arcmin, status_callback)
+
+
+# ──────────────────────────────────────────────────────────────
 # Main App
 # ──────────────────────────────────────────────────────────────
 
@@ -2087,13 +3829,668 @@ BANNER_ERR_FG  = "#fab387"
 BANNER_NS_BG   = PANEL
 BANNER_NS_FG   = "#888aaa"
 
-VERSION   = "1.3.2"
+VERSION   = "1.4.0"
 COPYRIGHT = "© Art Trail 2026"
 
 import platform as _platform
 _SYS      = _platform.system()
 UI_FONT   = 'Segoe UI'   if _SYS == 'Windows' else 'Helvetica Neue' if _SYS == 'Darwin' else 'DejaVu Sans'
 MONO_FONT = 'Consolas'   if _SYS == 'Windows' else 'Menlo'          if _SYS == 'Darwin' else 'DejaVu Sans Mono'
+
+# ──────────────────────────────────────────────────────────────
+# Binary-orbit animation window
+# ──────────────────────────────────────────────────────────────
+
+class OrbitAnimator(tk.Toplevel):
+    """Pop-out animation of a visual-binary orbit: the apparent orbit on the
+    sky (N up, E left, primary fixed) beside the true orbit seen face-on.
+
+    orbit: dict P_d, a (arcsec), e, i, node, argp, T_jd
+    info:  title, subtitle, warnings (list), elements (list of lines),
+           ra_deg, dec_deg, last_obs (year or None), plx_mas (or None),
+           gaia_point (dict rho, theta, note) or None,
+           gaia_lookup (True to search Gaia DR4 for a measured point)"""
+
+    FRAME_MS = 30
+    C_ORBIT, C_PRIM, C_SEC = '#7c9fd4', '#f9e2af', '#fab387'
+    C_TODAY, C_GAIA, C_DIM = '#a6e3a1', '#f5c2e7', '#6c7086'
+
+    def __init__(self, master, orbit, info):
+        super().__init__(master)
+        self.o, self.info = orbit, info
+        self.title(f"Orbit Animation — {info.get('title', '')}")
+        self.configure(bg=BG)
+        self.geometry('1180x760')
+        self.minsize(900, 600)
+        try:
+            self.iconbitmap(_resource_path('SOQyT.ico'))
+        except Exception:
+            pass
+        self.P_yr = orbit['P_d'] / 365.25
+        self.jd_today = _jd_now()
+        self.jd0 = self.jd_today - orbit['P_d'] / 2.0      # slider spans one period
+        self.t = self.jd_today
+        self.playing = False
+        self._job = None
+        self._slider_busy = False
+        self.gaia_pt = info.get('gaia_point')
+        self.plx = info.get('plx_mas')
+        self._build_ui()
+        self._fit_window()
+        self._precompute()
+        self.protocol('WM_DELETE_WINDOW', self._close)
+        self.after(50, self._redraw_all)
+        if info.get('gaia_lookup') and self.gaia_pt is None:
+            self._gaia_status.config(text='Looking up the Gaia DR4 measurement…')
+            self._gaia_result = None
+            threading.Thread(target=self._gaia_lookup_worker, daemon=True).start()
+            self.after(200, self._poll_gaia)
+
+    # ── UI ────────────────────────────────────────────────────
+    def _build_ui(self):
+        hdr = tk.Frame(self, bg=PANEL)
+        hdr.pack(fill='x')
+        tk.Label(hdr, text=self.info.get('title', ''), bg=PANEL, fg=ACC,
+                 font=(UI_FONT, 14, 'bold')).pack(anchor='w', padx=12, pady=(8, 0))
+        tk.Label(hdr, text=self.info.get('subtitle', ''), bg=PANEL, fg=FG,
+                 font=(UI_FONT, 10)).pack(anchor='w', padx=12, pady=(0, 6))
+        for w in self.info.get('warnings', []):
+            tk.Label(hdr, text='⚠ ' + w, bg=BANNER_ERR_BG, fg=BANNER_ERR_FG, anchor='w',
+                     justify='left', wraplength=1100,
+                     font=(UI_FONT, 10)).pack(fill='x', padx=12, pady=(0, 6))
+
+        body = tk.Frame(self, bg=BG)
+        body.pack(fill='both', expand=True, padx=8, pady=6)
+        body.columnconfigure(0, weight=1)
+        body.columnconfigure(1, weight=1)
+        body.columnconfigure(2, weight=0)
+        body.rowconfigure(1, weight=1)
+        tk.Label(body, text='Sky view — as seen from Earth (N up, E left)', bg=BG, fg=FG,
+                 font=(UI_FONT, 10, 'bold')).grid(row=0, column=0, sticky='w', padx=4)
+        tk.Label(body, text='Face-on — the true orbit shape, seen from above its plane',
+                 bg=BG, fg=FG, font=(UI_FONT, 10, 'bold')).grid(row=0, column=1, sticky='w', padx=4)
+        self.sky = tk.Canvas(body, bg='#11111b', highlightthickness=1, highlightbackground=SEL)
+        self.face = tk.Canvas(body, bg='#11111b', highlightthickness=1, highlightbackground=SEL)
+        self.sky.grid(row=1, column=0, sticky='nsew', padx=4)
+        self.face.grid(row=1, column=1, sticky='nsew', padx=4)
+        self.sky.bind('<Configure>', lambda e: self._redraw_all())
+        self.face.bind('<Configure>', lambda e: self._redraw_all())
+
+        side = tk.Frame(body, bg=PANEL, width=300)
+        side.grid(row=0, column=2, rowspan=2, sticky='ns', padx=(6, 0))
+        tk.Label(side, text='NOW SHOWING', bg=PANEL, fg=ACC,
+                 font=(UI_FONT, 10, 'bold')).pack(anchor='w', padx=10, pady=(10, 2))
+        self._readout = tk.Label(side, text='', bg=PANEL, fg=FG, justify='left', anchor='w',
+                                 font=(MONO_FONT, 10))
+        self._readout.pack(anchor='w', padx=10)
+        tk.Label(side, text='ORBITAL ELEMENTS', bg=PANEL, fg=ACC,
+                 font=(UI_FONT, 10, 'bold')).pack(anchor='w', padx=10, pady=(12, 2))
+        fields = self.info.get('edit_fields') or []
+        if fields and self.info.get('build_orbit'):
+            # Editable: each box starts with the catalog's own value and unit.
+            grid = tk.Frame(side, bg=PANEL)
+            grid.pack(anchor='w', padx=10)
+            self._edit_vars = {}
+            for r, (fk, lbl, unit, default) in enumerate(fields):
+                tk.Label(grid, text=lbl, bg=PANEL, fg=FG, anchor='w',
+                         font=(MONO_FONT, 10)).grid(row=r, column=0, sticky='w')
+                var = tk.StringVar(value=default)
+                ent = tk.Entry(grid, textvariable=var, width=13, bg=ENT, fg=FG,
+                               insertbackground=FG, relief='flat', font=(MONO_FONT, 10))
+                ent.grid(row=r, column=1, sticky='w', padx=4, pady=1)
+                ent.bind('<Return>', lambda e: self._apply_edits())
+                tk.Label(grid, text=unit, bg=PANEL, fg='#888aaa', anchor='w',
+                         font=(UI_FONT, 8)).grid(row=r, column=2, sticky='w')
+                self._edit_vars[fk] = (var, default, ent)
+            for line in self.info.get('elements_extra', []):
+                tk.Label(side, text=line, bg=PANEL, fg=FG, justify='left', anchor='w',
+                         font=(MONO_FONT, 10)).pack(anchor='w', padx=10)
+            brow = tk.Frame(side, bg=PANEL)
+            brow.pack(anchor='w', padx=10, pady=(4, 0))
+            sbkw = dict(bg=ENT, fg=FG, relief='flat', font=(UI_FONT, 9), activebackground=ACC,
+                        activeforeground=BG, padx=8, pady=1, cursor='hand2')
+            tk.Button(brow, text='Apply', command=self._apply_edits, **sbkw).pack(side='left')
+            tk.Button(brow, text=f"Reset to {self.info.get('source_name', 'catalog')}",
+                      command=self._reset_edits, **sbkw).pack(side='left', padx=(6, 0))
+            self._edit_status = tk.Label(side, text='', bg=PANEL, fg='#888aaa', justify='left',
+                                         wraplength=280, font=(UI_FONT, 9))
+            self._edit_status.pack(anchor='w', padx=10, pady=(2, 0))
+        else:
+            tk.Label(side, text='\n'.join(self.info.get('elements', [])), bg=PANEL, fg=FG,
+                     justify='left', anchor='w', font=(MONO_FONT, 10)).pack(anchor='w', padx=10)
+        tk.Label(side, text='KEY', bg=PANEL, fg=ACC,
+                 font=(UI_FONT, 10, 'bold')).pack(anchor='w', padx=10, pady=(12, 2))
+        for colour, txt in ((self.C_PRIM, 'Primary (A)'), (self.C_SEC, 'Secondary (B)'),
+                            (self.C_TODAY, 'Today'), (self.C_GAIA, 'Gaia DR4 measurement, 2017.5'),
+                            (self.C_DIM, 'Line of nodes  ·  ◆ periastron')):
+            row = tk.Frame(side, bg=PANEL)
+            row.pack(anchor='w', padx=10)
+            tk.Label(row, text='●', bg=PANEL, fg=colour, font=(UI_FONT, 11)).pack(side='left')
+            tk.Label(row, text=txt, bg=PANEL, fg=FG, font=(UI_FONT, 9)).pack(side='left')
+        self._gaia_status = tk.Label(side, text='', bg=PANEL, fg='#888aaa', justify='left',
+                                     wraplength=280, font=(UI_FONT, 9))
+        self._gaia_status.pack(anchor='w', padx=10, pady=(8, 10))
+
+        ctl = tk.Frame(self, bg=PANEL)
+        # Packed before the body so the controls never get squeezed off the
+        # bottom of the window.
+        ctl.pack(fill='x', side='bottom', before=body)
+        bkw = dict(bg=ENT, fg=FG, relief='flat', font=(UI_FONT, 11), activebackground=ACC,
+                   activeforeground=BG, padx=12, pady=3, cursor='hand2')
+        self._play_btn = tk.Button(ctl, text='▶  Play', command=self._toggle_play, **bkw)
+        self._play_btn.pack(side='left', padx=(12, 4), pady=8)
+        tk.Button(ctl, text='◀ Step', command=lambda: self._step(-1), **bkw).pack(side='left', padx=2)
+        tk.Button(ctl, text='Step ▶', command=lambda: self._step(1), **bkw).pack(side='left', padx=2)
+        tk.Button(ctl, text='Today', command=self._goto_today, **bkw).pack(side='left', padx=(4, 12))
+        tk.Label(ctl, text='Date', bg=PANEL, fg=FG, font=(UI_FONT, 10)).pack(side='left')
+        y0 = _jd_to_julian_year(self.jd0)
+        self._date_var = tk.DoubleVar(value=_jd_to_julian_year(self.t))
+        self._slider = tk.Scale(ctl, from_=y0, to=y0 + self.P_yr, orient='horizontal',
+                                resolution=max(self.P_yr / 2000.0, 1e-4), showvalue=False,
+                                variable=self._date_var, command=self._on_slide,
+                                bg=PANEL, fg=FG, troughcolor=ENT, highlightthickness=0,
+                                length=360)
+        self._slider.pack(side='left', fill='x', expand=True, padx=6)
+        tk.Label(ctl, text='Seconds per orbit', bg=PANEL, fg=FG,
+                 font=(UI_FONT, 10)).pack(side='left', padx=(12, 4))
+        self._speed = tk.Scale(ctl, from_=3, to=120, orient='horizontal', resolution=1,
+                               bg=PANEL, fg=FG, troughcolor=ENT, highlightthickness=0, length=160)
+        self._speed.set(20)
+        self._speed.pack(side='left', padx=(0, 12))
+
+    def _fit_window(self):
+        """Open large enough to show every control and the whole side panel
+        (never smaller than 1180×760, never larger than the screen)."""
+        # Size with the readout and Gaia note at their full height (they are
+        # filled in after the window opens).
+        ro, gs = self._readout.cget('text'), self._gaia_status.cget('text')
+        self._readout.config(text='\n'.join(['X' * 24] * 10))
+        self._gaia_status.config(text='\n'.join(['X'] * 5))
+        self.update_idletasks()
+        self._readout.config(text=ro)
+        self._gaia_status.config(text=gs)
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w = max(1180, self.winfo_reqwidth() + 20)
+        h = max(760, self.winfo_reqheight() + 20)
+        w, h = min(w, sw - 40), min(h, sh - 80)
+        x, y = max((sw - w) // 2, 0), max((sh - h) // 2 - 20, 0)
+        self.geometry(f'{w}x{h}+{x}+{y}')
+
+    # ── Geometry ──────────────────────────────────────────────
+    def _precompute(self):
+        o = self.o
+        n = 720
+        self.sky_pts, self.face_pts = [], []
+        for k in range(n + 1):
+            jd = o['T_jd'] + o['P_d'] * k / n
+            s = _orbit_state(o, jd)
+            self.sky_pts.append((s['x_e'], s['y_n']))
+            self.face_pts.append((s['px'], s['py']))
+        self.s_today = _orbit_state(o, self.jd_today)
+        self.s_peri = _orbit_state(o, o['T_jd'])
+        lo = self.info.get('last_obs')
+        self.s_last = None
+        if lo:
+            try:
+                self.s_last = (float(lo), _orbit_state(o, _besselian_to_jd(float(lo))))
+            except (TypeError, ValueError):
+                pass
+
+    @staticmethod
+    def _fit(pts, w, h, margin=46):
+        xs = [p[0] for p in pts] + [0.0]
+        ys = [p[1] for p in pts] + [0.0]
+        xmin, xmax, ymin, ymax = min(xs), max(xs), min(ys), max(ys)
+        span = max(xmax - xmin, ymax - ymin, 1e-9)
+        s = min((w - 2 * margin) / max(xmax - xmin, span * 0.05),
+                (h - 2 * margin) / max(ymax - ymin, span * 0.05))
+        return s, (xmin + xmax) / 2.0, (ymin + ymax) / 2.0
+
+    @staticmethod
+    def _nice(x):
+        """Largest 1/2/5×10^n not above x."""
+        if x <= 0:
+            return 0
+        p = 10 ** math.floor(math.log10(x))
+        for m in (5, 2, 1):
+            if m * p <= x:
+                return m * p
+        return p
+
+    def _fmt_ang(self, v):
+        return f'{v * 1000:.0f} mas' if v < 0.1 else (f'{v:.2f}″' if v < 10 else f'{v:.0f}″')
+
+    def _scale_bar(self, cv, s, w, h, extra=''):
+        target = self._nice((w * 0.25) / s)
+        if not target:
+            return
+        L = target * s
+        x0, y0 = 18, h - 20
+        cv.create_line(x0, y0, x0 + L, y0, fill=FG, width=2)
+        cv.create_line(x0, y0 - 4, x0, y0 + 4, fill=FG)
+        cv.create_line(x0 + L, y0 - 4, x0 + L, y0 + 4, fill=FG)
+        label = self._fmt_ang(target)
+        if self.plx and self.plx > 0:
+            label += f'  ({target * 1000.0 / self.plx:.3g} AU)'
+        cv.create_text(x0 + L / 2, y0 - 10, text=label + extra, fill=FG, font=(UI_FONT, 9))
+
+    # ── Static drawing ────────────────────────────────────────
+    def _redraw_all(self):
+        if not self.winfo_exists():
+            return
+        self._draw_sky_static()
+        self._draw_face_static()
+        self._draw_dynamic()
+
+    def _sky_xy(self, x_e, y_n):
+        return self._sky_cx - (x_e - self._sky_mx) * self._sky_s, self._sky_cy - (y_n - self._sky_my) * self._sky_s
+
+    def _draw_sky_static(self):
+        cv = self.sky
+        cv.delete('all')
+        w, h = max(cv.winfo_width(), 50), max(cv.winfo_height(), 50)
+        pts = list(self.sky_pts)
+        if self.gaia_pt:
+            th = math.radians(self.gaia_pt['theta'])
+            pts.append((self.gaia_pt['rho'] * math.sin(th), self.gaia_pt['rho'] * math.cos(th)))
+        s, mx, my = self._fit(pts, w, h)
+        self._sky_s, self._sky_mx, self._sky_my = s, mx, my
+        self._sky_cx, self._sky_cy = w / 2.0, h / 2.0
+        # line of nodes through the primary
+        L = 2.0 * max(w, h) / s
+        nd = math.radians(self.o['node'])
+        a = self._sky_xy(L * math.sin(nd), L * math.cos(nd))
+        b = self._sky_xy(-L * math.sin(nd), -L * math.cos(nd))
+        cv.create_line(*a, *b, fill=self.C_DIM, dash=(4, 4))
+        cv.create_line(*[c for p in pts[:721] for c in self._sky_xy(*p)], fill=self.C_ORBIT, width=2,
+                       smooth=False)
+        # direction-of-motion arrow (at the point opposite periastron)
+        j = 360
+        p1, p2 = self._sky_xy(*self.sky_pts[j]), self._sky_xy(*self.sky_pts[j + 6])
+        cv.create_line(*p1, *p2, fill=self.C_ORBIT, width=2, arrow='last', arrowshape=(10, 12, 4))
+        # periastron
+        px, py = self._sky_xy(self.s_peri['x_e'], self.s_peri['y_n'])
+        cv.create_polygon(px, py - 6, px + 6, py, px, py + 6, px - 6, py, fill=self.C_DIM, outline='')
+        # last observation used in the orbit
+        if self.s_last:
+            yr, st = self.s_last
+            lx, ly = self._sky_xy(st['x_e'], st['y_n'])
+            cv.create_oval(lx - 3, ly - 3, lx + 3, ly + 3, outline=FG)
+            cv.create_text(lx + 8, ly, text=f'last obs {yr:.0f}', fill=FG, anchor='w', font=(UI_FONT, 8))
+        # today
+        tx, ty = self._sky_xy(self.s_today['x_e'], self.s_today['y_n'])
+        cv.create_oval(tx - 7, ty - 7, tx + 7, ty + 7, outline=self.C_TODAY, width=2)
+        cv.create_text(tx + 10, ty - 10, text='today', fill=self.C_TODAY, anchor='w', font=(UI_FONT, 9))
+        # Gaia measured point
+        if self.gaia_pt:
+            th = math.radians(self.gaia_pt['theta'])
+            gx, gy = self._sky_xy(self.gaia_pt['rho'] * math.sin(th), self.gaia_pt['rho'] * math.cos(th))
+            cv.create_line(gx - 6, gy - 6, gx + 6, gy + 6, fill=self.C_GAIA, width=2)
+            cv.create_line(gx - 6, gy + 6, gx + 6, gy - 6, fill=self.C_GAIA, width=2)
+            cv.create_text(gx - 9, gy - 12, text='Gaia 2017.5', fill=self.C_GAIA, anchor='e',
+                           font=(UI_FONT, 9))
+        # primary
+        ox, oy = self._sky_xy(0.0, 0.0)
+        cv.create_oval(ox - 8, oy - 8, ox + 8, oy + 8, fill=self.C_PRIM, outline='')
+        cv.create_text(ox, oy + 16, text='A', fill=self.C_PRIM, font=(UI_FONT, 9, 'bold'))
+        # compass (N up, E left)
+        cx, cy = w - 40, 40
+        cv.create_line(cx, cy, cx, cy - 26, fill=FG, arrow='last')
+        cv.create_text(cx, cy - 33, text='N', fill=FG, font=(UI_FONT, 9, 'bold'))
+        cv.create_line(cx, cy, cx - 26, cy, fill=FG, arrow='last')
+        cv.create_text(cx - 34, cy, text='E', fill=FG, font=(UI_FONT, 9, 'bold'))
+        self._scale_bar(cv, s, w, h)
+
+    def _face_xy(self, x, y):
+        return self._face_cx + (x - self._face_mx) * self._face_s, self._face_cy - (y - self._face_my) * self._face_s
+
+    def _draw_face_static(self):
+        cv = self.face
+        cv.delete('all')
+        w, h = max(cv.winfo_width(), 50), max(cv.winfo_height(), 50)
+        s, mx, my = self._fit(self.face_pts, w, h)
+        self._face_s, self._face_mx, self._face_my = s, mx, my
+        self._face_cx, self._face_cy = w / 2.0, h / 2.0
+        # line of nodes: in the orbital plane the ascending node lies at ν = −ω
+        L = 2.0 * max(w, h) / s
+        ang = -math.radians(self.o['argp'])
+        a = self._face_xy(L * math.cos(ang), L * math.sin(ang))
+        b = self._face_xy(-L * math.cos(ang), -L * math.sin(ang))
+        cv.create_line(*a, *b, fill=self.C_DIM, dash=(4, 4))
+        cv.create_line(*[c for p in self.face_pts for c in self._face_xy(*p)],
+                       fill=self.C_ORBIT, width=2)
+        j = 360
+        p1, p2 = self._face_xy(*self.face_pts[j]), self._face_xy(*self.face_pts[j + 6])
+        cv.create_line(*p1, *p2, fill=self.C_ORBIT, width=2, arrow='last', arrowshape=(10, 12, 4))
+        e, a_ = self.o['e'], self.o['a']
+        px, py = self._face_xy(a_ * (1 - e), 0.0)
+        cv.create_polygon(px, py - 6, px + 6, py, px, py + 6, px - 6, py, fill=self.C_DIM, outline='')
+        cv.create_text(px, py + 16, text='periastron', fill=FG, font=(UI_FONT, 8))
+        qx, qy = self._face_xy(-a_ * (1 + e), 0.0)
+        cv.create_text(qx, qy + 16, text='apastron', fill=FG, font=(UI_FONT, 8))
+        tx, ty = self._face_xy(self.s_today['px'], self.s_today['py'])
+        cv.create_oval(tx - 7, ty - 7, tx + 7, ty + 7, outline=self.C_TODAY, width=2)
+        ox, oy = self._face_xy(0.0, 0.0)
+        cv.create_oval(ox - 8, oy - 8, ox + 8, oy + 8, fill=self.C_PRIM, outline='')
+        cv.create_text(ox, oy - 18, text='A (at the focus)', fill=self.C_PRIM, font=(UI_FONT, 9, 'bold'))
+        cv.create_text(10, 12, anchor='w', fill=self.C_DIM, font=(UI_FONT, 8),
+                       text=f"Tilt to our line of sight: i = {self.o['i']:.1f}°")
+        self._scale_bar(cv, s, w, h)
+
+    # ── Animated part ─────────────────────────────────────────
+    def _draw_dynamic(self):
+        st = _orbit_state(self.o, self.t)
+        for cv, xy, (x, y) in ((self.sky, self._sky_xy, (st['x_e'], st['y_n'])),
+                               (self.face, self._face_xy, (st['px'], st['py']))):
+            cv.delete('dyn')
+            ox, oy = xy(0.0, 0.0)
+            sx, sy = xy(x, y)
+            cv.create_line(ox, oy, sx, sy, fill=self.C_DIM, tags='dyn')
+            cv.create_oval(sx - 6, sy - 6, sx + 6, sy + 6, fill=self.C_SEC, outline='', tags='dyn')
+            cv.create_text(sx, sy - 14, text='B', fill=self.C_SEC, font=(UI_FONT, 9, 'bold'), tags='dyn')
+        yr = _jd_to_julian_year(self.t)
+        th_eq = _theta_equinox_of_date(st['theta'], self.info.get('ra_deg'), self.info.get('dec_deg'), yr)
+        next_peri = self.o['T_jd'] + math.ceil((self.t - self.o['T_jd']) / self.o['P_d']) * self.o['P_d']
+        lines = [f"Date        {yr:.2f}",
+                 f"            {_jd_to_date_str(self.t)}",
+                 f"ρ           {self._fmt_ang(st['rho'])}",
+                 f"θ (J2000)   {st['theta']:.1f}°"]
+        if th_eq is not None:
+            lines.append(f"θ (of date) {th_eq:.1f}°")
+        true_sep = self._fmt_ang(st['r'])
+        if self.plx and self.plx > 0:
+            true_sep += f"  ({st['r'] * 1000.0 / self.plx:.3g} AU)"
+        lines += [f"True sep    {true_sep}",
+                  f"Phase       {st['phase']:.3f}",
+                  f"Next peri.  {_jd_to_julian_year(next_peri):.2f}"]
+        self._readout.config(text='\n'.join(lines))
+        self._slider_busy = True
+        self._date_var.set(yr)
+        self._slider_busy = False
+
+    # ── Controls ──────────────────────────────────────────────
+    def _tick(self):
+        self._job = None
+        if not self.playing or not self.winfo_exists():
+            return
+        self.t += self.o['P_d'] * (self.FRAME_MS / 1000.0) / max(float(self._speed.get()), 1.0)
+        if self.t > self.jd0 + self.o['P_d']:
+            self.t = self.jd0
+        self._draw_dynamic()
+        self._job = self.after(self.FRAME_MS, self._tick)
+
+    def _toggle_play(self):
+        self.playing = not self.playing
+        self._play_btn.config(text='⏸  Pause' if self.playing else '▶  Play')
+        if self.playing and self._job is None:
+            self._job = self.after(self.FRAME_MS, self._tick)
+
+    def _step(self, sign):
+        self.t += sign * self.o['P_d'] / 50.0
+        if self.t > self.jd0 + self.o['P_d']:
+            self.t -= self.o['P_d']
+        elif self.t < self.jd0:
+            self.t += self.o['P_d']
+        self._draw_dynamic()
+
+    def _goto_today(self):
+        self.t = self.jd_today
+        self._draw_dynamic()
+
+    def _on_slide(self, val):
+        if self._slider_busy:
+            return
+        try:
+            yr = float(val)
+        except ValueError:
+            return
+        # Tk may echo programmatic updates back through this callback; ignore
+        # values within one slider step of the current date.
+        if abs(yr - _jd_to_julian_year(self.t)) <= float(self._slider.cget('resolution')):
+            return
+        self.t = _julian_year_to_jd(yr)
+        self._draw_dynamic()
+
+    def _close(self):
+        self.playing = False
+        if self._job is not None:
+            try:
+                self.after_cancel(self._job)
+            except Exception:
+                pass
+        self.destroy()
+
+    # ── Editing the elements ──────────────────────────────────
+    def _apply_edits(self):
+        vals = {k: v[0].get().strip() for k, v in self._edit_vars.items()}
+        labels = {fk: lbl for fk, lbl, _, _ in self.info.get('edit_fields', [])}
+        for k, v in vals.items():
+            try:
+                float(v)
+            except ValueError:
+                self._edit_status.config(text=f"Not applied: {labels.get(k, k)} is not a number.",
+                                         fg=BANNER_ERR_FG)
+                return
+        orbit, why = self.info['build_orbit'](vals)
+        if orbit is None:
+            self._edit_status.config(text=f"Not applied: {why}.", fg=BANNER_ERR_FG)
+            return
+        changed = [k for k, (var, default, _) in self._edit_vars.items()
+                   if var.get().strip() != default]
+        for k, (var, default, ent) in self._edit_vars.items():
+            ent.config(bg=('#4a3f2a' if k in changed else ENT))
+        src = self.info.get('source_name', 'catalog')
+        if changed:
+            self._edit_status.config(
+                text=f"Showing your edited orbit, not the {src} orbit "
+                     f"({len(changed)} element{'s' if len(changed) != 1 else ''} changed).",
+                fg='#E8A33D')
+        else:
+            self._edit_status.config(text=f"Showing the {src} orbit.", fg='#888aaa')
+        self._set_orbit(orbit)
+
+    def _reset_edits(self):
+        for var, default, ent in self._edit_vars.values():
+            var.set(default)
+        self._apply_edits()
+
+    def _set_orbit(self, orbit):
+        """Switch to a new set of elements, keeping the date shown."""
+        self.o = orbit
+        self.P_yr = orbit['P_d'] / 365.25
+        self.jd0 = self.jd_today - orbit['P_d'] / 2.0
+        if not (self.jd0 <= self.t <= self.jd0 + orbit['P_d']):
+            self.t = self.jd_today
+        y0 = _jd_to_julian_year(self.jd0)
+        self._slider_busy = True
+        self._slider.config(from_=y0, to=y0 + self.P_yr,
+                            resolution=max(self.P_yr / 2000.0, 1e-4))
+        self._slider_busy = False
+        self._precompute()
+        self._redraw_all()
+
+    # ── Gaia DR4 measured point (for Orb6 orbits) ─────────────
+    def _gaia_lookup_worker(self):
+        msg, pt = '', None
+        try:
+            ra, dec = self.info.get('ra_deg'), self.info.get('dec_deg')
+            rows = _gaia4_post(
+                "SELECT p.source_id, p.source_id_secondary, p.ra_diff, p.dec_diff, p.dec_primary, "
+                "g.parallax FROM gaiadr4.gaia_source g JOIN gaiadr4.nss_resolved_pair p "
+                "ON p.source_id = g.source_id WHERE 1 = CONTAINS(POINT('ICRS', g.ra, g.dec), "
+                f"CIRCLE('ICRS', {ra}, {dec}, {20.0 / 3600.0}))", maxrec=50, timeout=60)
+            pred = _orbit_state(self.o, _julian_year_to_jd(_GAIA4_REF_EPOCH))
+            best = None
+            for m in rows:
+                try:
+                    dra, ddec, d0 = float(m['ra_diff']), float(m['dec_diff']), float(m['dec_primary'])
+                except (TypeError, ValueError, KeyError):
+                    continue
+                x = dra * math.cos(math.radians(d0)) * 3600.0
+                y = ddec * 3600.0
+                for sgn in (1, -1):
+                    dist = math.hypot(sgn * x - pred['x_e'], sgn * y - pred['y_n'])
+                    if best is None or dist < best[0]:
+                        best = (dist, sgn * x, sgn * y, sgn == -1, m)
+            if best and best[0] <= max(0.3, 0.5 * pred['rho']):
+                _, x, y, swapped, m = best
+                pt = {'rho': math.hypot(x, y), 'theta': math.degrees(math.atan2(x, y)) % 360.0}
+                msg = (f"Gaia DR4 2017.5: ρ {self._fmt_ang(pt['rho'])}, θ {pt['theta']:.1f}°  "
+                       f"(orbit predicts {self._fmt_ang(pred['rho'])}, {pred['theta']:.1f}°). "
+                       f"Gaia source {m.get('source_id')}.")
+                if swapped:
+                    msg += " Gaia's A/B labels are the reverse of Orb6's; shown here to match Orb6."
+                try:
+                    plx = float(m.get('parallax'))
+                    if plx > 0 and not self.plx:
+                        self.plx = plx
+                        msg += f" Parallax {plx:.2f} mas (used for the AU scale)."
+                except (TypeError, ValueError):
+                    pass
+            elif rows:
+                msg = ('Gaia DR4 has resolved pairs near this position, but none matches '
+                       'this orbit, so no Gaia point is shown.')
+            else:
+                msg = 'Gaia DR4 has no resolved pair at this position.'
+        except Exception as exc:
+            _log.warning(f'  ↳ Orbit animator Gaia lookup failed: {exc}')
+            msg = 'The Gaia DR4 lookup failed (see the log).'
+        # Hand the result to the GUI thread via an attribute that _poll_gaia
+        # picks up (no Tk calls from this worker thread).
+        self._gaia_result = (pt, msg)
+
+    def _poll_gaia(self):
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+        res = getattr(self, '_gaia_result', None)
+        if res is None:
+            self.after(200, self._poll_gaia)
+            return
+        pt, msg = res
+        self.gaia_pt = pt
+        self._gaia_status.config(text=msg)
+        self._redraw_all()
+
+
+def _open_orbit_animator(master, key, row):
+    """Build the orbit + info for an Orb6 or Gaia DR4 row and open the window."""
+    if key == 'orb6':
+        orbit, why = _orbit_from_orb6_row(row)
+        if orbit is None:
+            messagebox.showinfo('Orbit Animation', f"This orbit can't be animated: {why}.",
+                                parent=master)
+            return
+        g = str(row.get('Grade') or '').strip()
+        grade_txt = _ORB6_GRADES.get(g)
+        warnings = []
+        if g == '4':
+            warnings.append('Grade 4 (preliminary) orbit: the elements may change substantially.')
+        elif g == '5':
+            warnings.append('Grade 5 (indeterminate) orbit: the motion shown may be far from the real one.')
+        elif g == '9':
+            warnings.append('Astrometric orbit: this traces the photocentre around the barycentre, '
+                            'not the companion around the primary.')
+        elif not grade_txt:
+            warnings.append(f'Orb6 grade "{g}" is not defined in the Orb6 documentation.')
+        last = str(row.get('LastObs') or '').strip()
+        info = {
+            'title': row.get('Name', ''),
+            'subtitle': (f"Orb6 orbit — grade {g}" + (f" ({grade_txt})" if grade_txt else '')
+                         + (f" — {row.get('Ref')}" if row.get('Ref') else '')
+                         + (f" — last observation used: {last}" if last else '')),
+            'warnings': warnings,
+            'ra_deg': row.get('_ra_deg'), 'dec_deg': row.get('_dec_deg'),
+            'last_obs': last if last.isdigit() else None,
+            'gaia_lookup': row.get('_ra_deg') is not None,
+        }
+        mags = ' / '.join(m for m in (row.get('Mag1'), row.get('Mag2')) if m)
+        # Editable elements, in Orb6's own units (its unit codes are kept).
+        pu = str(row.get('P_unit') or '').strip()
+        au = str(row.get('_a_unit') or '').strip()
+        tu = str(row.get('_T_unit') or '').strip()
+        p_unit = {'y': 'years', 'd': 'days', 'c': 'centuries', 'h': 'hours', 'm': 'minutes'}.get(pu, pu)
+        a_unit = {'a': 'arcsec', 'm': 'mas', 'M': 'arcmin', 'u': 'µas'}.get(au, au)
+        t_unit = {'y': 'Besselian year', 'd': 'JD − 2400000', 'm': 'MJD',
+                  'c': 'Besselian year / 100'}.get(tu, tu)
+        def _num_txt(k):
+            m = re.match(r'\s*([-+]?\d+(?:\.\d*)?)', str(row.get(k) or ''))
+            return m.group(1) if m else ''
+        info['source_name'] = 'Orb6'
+        info['edit_fields'] = [
+            ('P', 'P', p_unit, _num_txt('P')),
+            ('a', 'a', a_unit, _num_txt('a')),
+            ('e_ecc', 'e', '', _num_txt('e_ecc')),
+            ('i', 'i', 'deg', _num_txt('i')),
+            ('Omega', 'Ω', 'deg', _num_txt('Omega')),
+            ('omega', 'ω', 'deg', _num_txt('omega')),
+            ('T0', 'T', t_unit, _num_txt('T0')),
+        ]
+        info['build_orbit'] = lambda vals, _row=row: _orbit_from_orb6_row({**_row, **vals})
+    else:
+        orbit = row.get('_orbit_raw')
+        if not orbit:
+            messagebox.showinfo('Orbit Animation', 'This star has no Gaia DR4 orbit.', parent=master)
+            return
+        gaia_pt = None
+        comp = orbit['comp_s'] if row.get('source_id') == orbit['comp_p'] else orbit['comp_p']
+        for d in row.get('_pairs') or []:
+            if d.get('comp') == comp and d.get('rho') is not None:
+                gaia_pt = {'rho': d['rho'], 'theta': d['theta']}
+                break
+        try:
+            plx = float(row.get('Parallax'))
+        except (TypeError, ValueError):
+            plx = None
+        info = {
+            'title': f"Gaia DR4 {orbit['comp_p']} + {orbit['comp_s']}",
+            'subtitle': 'Gaia DR4 relative orbit (resolved_pair_orbit)',
+            'warnings': ['Gaia DR4 orbit from its mass–luminosity verification sample. For pairs '
+                         'closer than about 0.3″, these orbits predicted separations 20–40% larger '
+                         'than Gaia\'s own measured offsets in tests.'] if orbit['a'] < 0.3 else [],
+            'ra_deg': parse_ra(row.get('RA_hms')), 'dec_deg': parse_dec(row.get('Dec_dms')),
+            'last_obs': None, 'gaia_point': gaia_pt, 'plx_mas': plx if plx and plx > 0 else None,
+            'gaia_lookup': False,
+        }
+        mags = ''
+        # Editable elements, in Gaia's own units.
+        info['source_name'] = 'Gaia'
+        info['edit_fields'] = [
+            ('P', 'P', 'days', row.get('RPOPeriod') or ''),
+            ('a', 'a', 'mas', row.get('RPOa') or ''),
+            ('e', 'e', '', row.get('RPOe') or ''),
+            ('i', 'i', 'deg', row.get('RPOi') or ''),
+            ('node', 'Ω', 'deg', row.get('RPONode') or ''),
+            ('argp', 'ω', 'deg', row.get('RPOArgP') or ''),
+            ('T', 'T', 'days from 2017.5', row.get('RPOTperi') or ''),
+        ]
+        def _build_gaia(vals, _o=orbit):
+            try:
+                P_d, a_mas, e = float(vals['P']), float(vals['a']), float(vals['e'])
+                i, node, argp, T = (float(vals[k]) for k in ('i', 'node', 'argp', 'T'))
+            except (TypeError, ValueError):
+                return None, 'every element needs a number'
+            if P_d <= 0 or a_mas <= 0 or not (0 <= e < 1):
+                return None, 'the elements are outside the range an orbit can be drawn for'
+            return {'P_d': P_d, 'a': a_mas / 1000.0, 'e': e, 'i': i, 'node': node, 'argp': argp,
+                    'T_jd': _julian_year_to_jd(_GAIA4_REF_EPOCH + T / 365.25),
+                    'comp_p': _o.get('comp_p'), 'comp_s': _o.get('comp_s')}, None
+        info['build_orbit'] = _build_gaia
+    P_yr = orbit['P_d'] / 365.25
+    info['elements'] = [
+        f"P      {P_yr:.4g} yr" + (f"  ({orbit['P_d']:.1f} d)" if P_yr < 3 else ''),
+        f"a      {orbit['a']:.4g}″",
+        f"e      {orbit['e']:.3f}",
+        f"i      {orbit['i']:.1f}°",
+        f"Ω      {orbit['node']:.1f}°",
+        f"ω      {orbit['argp']:.1f}°",
+        f"T      {_jd_to_julian_year(orbit['T_jd']):.3f}",
+    ] + ([f"Mags   {mags}"] if mags else [])
+    info['elements_extra'] = [f"Mags   {mags}"] if mags else []
+    OrbitAnimator(master, orbit, info)
+
 
 # Auto-run server cooldown: pause for _COOLDOWN_SECS every _COOLDOWN_EVERY targets
 _COOLDOWN_EVERY = 150
@@ -2119,7 +4516,9 @@ def _get_update_platform():
     """Return the platform token used in SOQyT asset filenames."""
     s = _platform.system()
     if s == 'Windows': return 'win64'
-    if s == 'Darwin':  return 'macos'
+    if s == 'Darwin':
+        # Separate Apple Silicon and Intel downloads (from v1.4.0).
+        return 'macos_arm64' if _platform.machine() == 'arm64' else 'macos_x64'
     return 'linux'
 
 
@@ -2170,21 +4569,57 @@ def _check_for_update(ignore_skip=False):
 class StarQueryApp(tk.Tk):
 
     TABS = [
-        ('simbad', 'SIMBAD',    SIMBAD_COLS),
-        ('vsx',    'AAVSO VSX', VSX_COLS),
-        ('vizier', 'VizieR',    None),
-        ('gaia',   'Gaia DR3',  GAIA_COLS),
-        ('nea',    'NEA',       NEA_OVERVIEW_COLS),
+        ('simbad',        'SIMBAD',         SIMBAD_COLS),
+        ('varstars',      'Variable Stars',  None),
+        ('photometry',    'Photometry',      None),
+        ('gaia',          'Gaia DR3',        GAIA_COLS),
+        ('gaia4',         'Gaia DR4',        GAIA_COLS),
+        ('spectroscopy',  'Spectroscopy',    None),
+        ('exoplanets',    'Exoplanets',      None),
     ]
 
-    VIZIER_SUBTABS = [
-        ('tmass',  '2MASS',    TMASS_COLS),
-        ('wise',   'AllWISE',  WISE_COLS),
-        ('apass',  'APASS',    APASS_COLS),
-        ('tycho2', 'Tycho-2',  TYCHO2_COLS),
-        ('wds',    'WDS',      WDS_COLS),
-        ('orb6',   'Orb6',     ORB6_COLS),
+    VARSTARS_SUBTABS = [
+        ('vsx',    'AAVSO VSX', VSX_COLS),
+        ('asassn', 'ASAS-SN',   ASASSN_COLS),
     ]
+
+    PHOTOMETRY_SUBTABS = [
+        ('tmass',     '2MASS',      TMASS_COLS),
+        ('wise',      'AllWISE',    WISE_COLS),
+        ('apass',     'APASS',      APASS_COLS),
+        ('tycho2',    'Tycho-2',    TYCHO2_COLS),
+        ('panstarrs', 'Pan-STARRS', PANSTARRS_COLS),
+        ('skymapper', 'SkyMapper DR1.1', SKYMAPPER_COLS),
+        ('sdss',      'SDSS',       SDSS_COLS),
+        ('galex',     'GALEX',      GALEX_COLS),
+        ('rosat',     'ROSAT',      ROSAT_COLS),
+        ('ztf',       'ZTF',        ZTF_COLS),
+        ('wds',       'WDS',        WDS_COLS),
+        ('orb6',      'Orb6',       ORB6_COLS),
+    ]
+
+    EXOPLANETS_SUBTABS = [
+        ('nea',       'NEA',       NEA_OVERVIEW_COLS),
+        ('tesstoi',   'TESS TOI',  TESSTOI_COLS),
+        ('keplerkoi', 'Kepler/K2', KEPLERKOI_COLS),
+        ('tesstlc',   'TESS TIC',  TESSTLC_COLS),
+        ('exofop',    'ExoFOP',    EXOFOP_COLS),
+    ]
+
+    SPECTROSCOPY_SUBTABS = [
+        ('lamost', 'LAMOST DR11', LAMOST_COLS),
+    ]
+
+    # Maps outer tab key → its subtab list
+    SUBTAB_GROUPS = {
+        'varstars':      VARSTARS_SUBTABS,
+        'photometry':    PHOTOMETRY_SUBTABS,
+        'spectroscopy':  SPECTROSCOPY_SUBTABS,
+        'exoplanets':    EXOPLANETS_SUBTABS,
+    }
+
+    # Legacy alias so any remaining code that references VIZIER_SUBTABS still works
+    VIZIER_SUBTABS = PHOTOMETRY_SUBTABS
 
     # Full field export definitions for each catalog tab (used by batch export)
     _BATCH_EXPORT_COLS = {
@@ -2261,6 +4696,45 @@ class StarQueryApp(tk.Tk):
             ('RV','RV (km/s)'), ('RVErr','e_RV'), ('RUWE','RUWE'),
             ('Dist_arcsec','Dist (")'),
         ],
+        'gaia4': [
+            ('source_id','DR4 Source ID'), ('RA_hms','RA (hms)'), ('Dec_dms','Dec (dms)'),
+            ('Epoch','Ref Epoch'),
+            ('GMag','G mag'), ('BPMag','BP mag'), ('RPMag','RP mag'), ('BPRP','BP-RP'),
+            ('GRVS','G_RVS mag'),
+            ('Parallax','Parallax (mas)'), ('PlxErr','e_Parallax'),
+            ('PMRA','PM RA (mas/yr)'), ('PMRAErr','e_PM RA'),
+            ('PMDec','PM Dec (mas/yr)'), ('PMDecErr','e_PM Dec'),
+            ('RV','RV (km/s)'), ('RVErr','e_RV'), ('RUWE','RUWE'),
+            ('VBroad','v_broad (km/s)'), ('VBroadErr','e_v_broad'),
+            ('Teff','Teff (K)'), ('logg','log g'), ('MH','[M/H]'), ('APOrigin','Param Source'),
+            ('DistGSP','Dist GSP-Phot (pc)'), ('AG','A_G (mag)'), ('EBPRP','E(BP-RP)'),
+            ('VarFlag','Variability Flag'), ('VarClass','Variability Class'),
+            ('VarScore','Variability Score'),
+            ('UnrelAstro','Unreliable Astrometry'), ('UnrelGPhot','Unreliable G Phot'),
+            ('DR3ID','DR3 Source ID'), ('DR3Sep_mas','DR3 Sep (mas)'),
+            ('DR3dG','DR3 ΔG (mag)'), ('DR3Probable','DR3 Probable Match'),
+            ('ExoCandID','Gaia Exoplanet Cand'), ('ExoConfID','Gaia Confirmed ID'),
+            ('ExoKnown','Known System'), ('ExoOrigin','Cand Origin'),
+            ('ExoSolution','Cand Solution'), ('ExoComments','Cand Comments'),
+            ('TrPeriod','Transit Period (d)'), ('TrDepth','Transit Depth (mmag)'),
+            ('TrDur','Transit Dur (d)'), ('TrRefTime','Transit Ref Time (d)'),
+            ('TrNIn','N In-Transit'),
+            ('NSSType','NSS Solution'), ('NSSPeriod','NSS Period (d)'),
+            ('NSSPerErr','e_NSS Period'), ('NSSEcc','NSS Ecc'), ('NSSEccErr','e_NSS Ecc'),
+            ('NSSK1','NSS K1 (km/s)'), ('NSSq','NSS Mass Ratio'), ('NSSSig','NSS Significance'),
+            ('RPCompID','Pair Companion ID'), ('RPRole','This Star Is'),
+            ('RPCompG','Companion G (mag)'),
+            ('RPRho','Pair ρ (mas, 2017.5)'), ('RPTheta','Pair θ (°, 2017.5)'),
+            ('RPSepAU','Pair Sep (AU)'), ('RPdPMRA','Rel PM RA (mas/yr)'),
+            ('RPdPMDec','Rel PM Dec (mas/yr)'), ('RPType','Pair Model'), ('RPCount','N Pairs'),
+            ('RPOComp','Orbit Companion ID'), ('RPOPeriod','Orbit P (d)'), ('RPOa','Orbit a (mas)'),
+            ('RPOe','Orbit e'), ('RPOi','Orbit i (°)'), ('RPONode','Orbit Ω (°)'),
+            ('RPOArgP','Orbit ω (°)'), ('RPOTperi','Orbit T (d from 2017.5)'),
+            ('RPOM1','Mass A (M☉)'), ('RPOM2','Mass B (M☉)'),
+            ('RPORho','Orbit ρ now (″)'), ('RPOTheta','Orbit θ now (°)'), ('RPOEpoch','Orbit Epoch'),
+            ('OptCompID','Optical Neighbour ID'), ('OptSep','Optical Sep (mas)'), ('OptCount','N Optical'),
+            ('Dist_arcsec','Dist (")'),
+        ],
         'nea': [
             ('pl_name','Planet'), ('hostname','Host Star'), ('discoverymethod','Method'),
             ('disc_year','Year'), ('disc_facility','Facility'),
@@ -2273,6 +4747,98 @@ class StarQueryApp(tk.Tk):
             ('st_rad','Stellar Rad (R☉)'), ('st_mass','Stellar Mass (M☉)'),
             ('st_lum','Luminosity (L☉)'), ('st_age','Age (Gyr)'),
             ('sy_dist','Distance (pc)'), ('sy_vmag','V mag'), ('sy_pnum','N Planets'),
+        ],
+        'lamost': [
+            ('Name','Obs ID'), ('Target','Target Name'), ('RA_hms','RA (hms)'), ('Dec_dms','Dec (dms)'),
+            ('SubClass','Sp Type'),
+            ('Teff','Teff (K)'), ('e_Teff','e_Teff'), ('logg','log g'), ('e_logg','e_log g'),
+            ('FeH','[Fe/H]'), ('e_FeH','e_[Fe/H]'),
+            ('RV','RV (km/s)'), ('e_RV','e_RV'),
+            ('Alpha','[α/Fe]'), ('e_Alpha','e_[α/Fe]'),
+            ('vsini','v sin i (km/s)'), ('snrg','SNR g-band'),
+            ('GaiaDR3','Gaia DR3 ID'), ('Gmag','Gaia G mag'),
+            ('Dist_arcsec','Dist (")'),
+        ],
+        'asassn': [
+            ('Name','ASAS-SN ID'), ('RA_hms','RA (hms)'), ('Dec_dms','Dec (dms)'),
+            ('VarType','Var Type'), ('Period','Period (d)'), ('Vmag','V mag'),
+            ('Amplitude','Amplitude (mag)'), ('Dist_arcsec','Dist (")'),
+        ],
+        'panstarrs': [
+            ('Name','objID'), ('RA_hms','RA (hms)'), ('Dec_dms','Dec (dms)'),
+            ('gmag','g mag'), ('e_gmag','e_g'),
+            ('rmag','r mag'), ('e_rmag','e_r'),
+            ('imag','i mag'), ('e_imag','e_i'),
+            ('zmag','z mag'), ('e_zmag','e_z'),
+            ('ymag','y mag'), ('e_ymag','e_y'),
+            ('Qual','Quality'), ('Dist_arcsec','Dist (")'),
+        ],
+        'skymapper': [
+            ('Name','object_id'), ('RA_hms','RA (hms)'), ('Dec_dms','Dec (dms)'),
+            ('umag','u mag'), ('e_umag','e_u'),
+            ('gmag','g mag'), ('e_gmag','e_g'),
+            ('rmag','r mag'), ('e_rmag','e_r'),
+            ('imag','i mag'), ('e_imag','e_i'),
+            ('zmag','z mag'), ('e_zmag','e_z'),
+            ('Dist_arcsec','Dist (")'),
+        ],
+        'sdss': [
+            ('Name','objID'), ('RA_hms','RA (hms)'), ('Dec_dms','Dec (dms)'),
+            ('umag','u mag'), ('e_umag','e_u'),
+            ('gmag','g mag'), ('e_gmag','e_g'),
+            ('rmag','r mag'), ('e_rmag','e_r'),
+            ('imag','i mag'), ('e_imag','e_i'),
+            ('zmag','z mag'), ('e_zmag','e_z'),
+            ('Class','Type'), ('Dist_arcsec','Dist (")'),
+        ],
+        'galex': [
+            ('Name','GALEX objid'), ('RA_hms','RA (hms)'), ('Dec_dms','Dec (dms)'),
+            ('NUVmag','NUV mag'), ('e_NUVmag','e_NUV'),
+            ('FUVmag','FUV mag'), ('e_FUVmag','e_FUV'),
+            ('Dist_arcsec','Dist (")'),
+        ],
+        'rosat': [
+            ('Name','1RXS Name'), ('RA_hms','RA (hms)'), ('Dec_dms','Dec (dms)'),
+            ('Count','Count Rate (ct/s)'), ('e_Count','e_Count (ct/s)'),
+            ('HR1','HR1'), ('HR2','HR2'),
+            ('PosErr','Pos Error (")'), ('Exp','Exposure (s)'),
+            ('Dist_arcsec','Dist (")'),
+        ],
+        'ztf': [
+            ('Name','ZTF oid'), ('RA_hms','RA (hms)'), ('Dec_dms','Dec (dms)'),
+            ('gmag','g mean mag'), ('rmag','r mean mag'), ('imag','i mean mag'),
+            ('gnobs','g N obs'), ('rnobs','r N obs'), ('inobs','i N obs'),
+            ('Dist_arcsec','Dist (")'),
+        ],
+        'tesstoi': [
+            ('Name','TOI'), ('TIC','TIC ID'), ('RA_hms','RA (hms)'), ('Dec_dms','Dec (dms)'),
+            ('Tmag','T mag'), ('Period','Period (d)'),
+            ('Depth_ppm','Transit Depth (ppm)'), ('Duration_hr','Duration (hr)'),
+            ('TransitEpoch','Transit Epoch (BJD)'),
+            ('Disp','TFOPWG Disp'), ('Sectors','Sectors'),
+            ('Dist_arcsec','Dist (")'),
+        ],
+        'keplerkoi': [
+            ('Name','KOI / EPIC'), ('RA_hms','RA (hms)'), ('Dec_dms','Dec (dms)'),
+            ('Period','Period (d)'), ('TransitEpoch','Transit Epoch (BKJD)'),
+            ('Depth_ppm','Transit Depth (ppm)'), ('PlanetRad','Planet Rad (R⊕)'),
+            ('Disp','Disposition'), ('Dist_arcsec','Dist (")'),
+        ],
+        'tesstlc': [
+            ('Name','TIC ID'), ('RA_hms','RA (hms)'), ('Dec_dms','Dec (dms)'),
+            ('Tmag','T mag'), ('e_Tmag','e_Tmag'),
+            ('Teff','Teff (K)'), ('logg','log g'),
+            ('Radius','Radius (R☉)'), ('Mass','Mass (M☉)'),
+            ('Dist_pc','Dist (pc)'), ('Ncont','N Contam'),
+            ('Dist_arcsec','Dist (")'),
+        ],
+        'exofop': [
+            ('Name','TOI'), ('TIC','TIC ID'), ('RA_hms','RA (hms)'), ('Dec_dms','Dec (dms)'),
+            ('Tmag','T mag'), ('Period','Period (d)'),
+            ('Depth_ppm','Transit Depth (ppm)'), ('Duration_hr','Duration (hr)'),
+            ('PlanetRad','Planet Rad (R⊕)'),
+            ('Disp','TFOPWG Disp'), ('Sectors','Sectors'),
+            ('Dist_arcsec','Dist (")'),
         ],
     }
 
@@ -2295,8 +4861,8 @@ class StarQueryApp(tk.Tk):
             pass  # Icon is non-critical; silently skip if unavailable
 
         _all_keys = (
-            [k for k, _, _ in self.TABS if k != 'vizier'] +
-            [k for k, _, _ in self.VIZIER_SUBTABS]
+            [k for k, _, _ in self.TABS if k not in self.SUBTAB_GROUPS] +
+            [k for subtabs in self.SUBTAB_GROUPS.values() for k, _, _ in subtabs]
         )
         self._results      = {k: [] for k in _all_keys}
         self._sort_col     = {k: None for k in _all_keys}
@@ -2309,7 +4875,7 @@ class StarQueryApp(tk.Tk):
         self._trees        = {}
         self._tab_cols     = {}
         self._notebook     = None
-        self._vizier_notebook = None
+        self._sub_notebooks = {}   # outer_key → sub-Notebook widget
         self._cfg          = _load_config()
         self._active_simbad_row = None
         self._active_vsx_row    = None
@@ -2330,6 +4896,8 @@ class StarQueryApp(tk.Tk):
         self._auto_run_start_time = None
         self._batch_filename     = ''
         self._query_pending  = 0
+        self._query_stop     = threading.Event()
+        self._run_btn        = None   # reference set in _build_left_panel
 
         self._update_version      = ''
         self._update_asset_name   = ''
@@ -2337,6 +4905,7 @@ class StarQueryApp(tk.Tk):
         self._dont_check_var      = None   # BooleanVar created when banner is shown
 
         self._build_ui()
+        self._refresh_tab_indicators()   # reserve the status-dot space on every tab
         self.bind('<Return>', lambda e: self._run_query())
         self.after(200, self._auto_size_pane)
 
@@ -2564,8 +5133,8 @@ class StarQueryApp(tk.Tk):
                   foreground=[('selected', BG)])
 
         style.configure('Treeview', background=BG, fieldbackground=BG,
-                        foreground=FG, font=(UI_FONT, 18),
-                        rowheight=44, borderwidth=0)
+                        foreground=FG, font=(UI_FONT, TREE_FONT_SIZE),
+                        rowheight=TREE_ROW_H, borderwidth=0)
         style.configure('Treeview.Heading', background=PANEL, foreground=ACC,
                         font=(UI_FONT, 11, 'bold'), relief='flat')
         style.map('Treeview',
@@ -2584,6 +5153,12 @@ class StarQueryApp(tk.Tk):
         style.map('Accent.TButton',
                   background=[('active', FG)],
                   foreground=[('active', BG)])
+
+        style.configure('Stop.TButton', background='#c0392b', foreground='white',
+                        font=(UI_FONT, 11, 'bold'), padding=[8, 6])
+        style.map('Stop.TButton',
+                  background=[('active', '#e74c3c')],
+                  foreground=[('active', 'white')])
 
         style.configure('TButton', background=PANEL, foreground=FG,
                         font=(UI_FONT, 11), padding=[8, 6])
@@ -2668,6 +5243,11 @@ class StarQueryApp(tk.Tk):
                  bg=PANEL, fg=BANNER_NS_FG, font=(UI_FONT, 18),
                  anchor='e', padx=16).grid(row=0, column=1, sticky='e')
 
+        # Global query progress bar — spans full footer width, always visible
+        self._global_pb = ttk.Progressbar(footer, mode='indeterminate', length=400)
+        self._global_pb.grid(row=1, column=0, columnspan=2, sticky='ew',
+                             padx=16, pady=(0, 4))
+
     def _collapsible_section(self, parent, title, default_open=True):
         """Return a body frame under a clickable toggle header."""
         open_state = [default_open]
@@ -2722,12 +5302,12 @@ class StarQueryApp(tk.Tk):
             return
 
         pop = tk.Toplevel(self)
-        pop.title("Gaia DR3 Parameters")
+        pop.title("Gaia Parameters")
         pop.configure(bg=PANEL)
         pop.transient(self)
         self._gaia_popup = pop
 
-        tk.Label(pop, text="Gaia DR3 Parameters", bg=PANEL, fg=ACC,
+        tk.Label(pop, text="Gaia Parameters (DR3 & DR4)", bg=PANEL, fg=ACC,
                  font=(UI_FONT, 11, 'bold')).pack(padx=16, pady=(12, 6))
 
         ttk.Separator(pop, orient='horizontal').pack(fill='x', padx=16, pady=4)
@@ -2851,6 +5431,15 @@ class StarQueryApp(tk.Tk):
 
         ttk.Separator(parent, orient='horizontal').pack(fill='x', padx=10, pady=6)
 
+        # Primary action buttons — above Data Sources
+        self._run_btn = ttk.Button(parent, text="▶  Run Query", style='Accent.TButton',
+                                   command=self._run_query)
+        self._run_btn.pack(fill='x', padx=10, pady=2)
+        ttk.Button(parent, text="📂  Import Batch…",
+                   command=self._import_batch).pack(fill='x', padx=10, pady=(2, 6))
+
+        ttk.Separator(parent, orient='horizontal').pack(fill='x', padx=10, pady=4)
+
         # Gaia param vars must exist before the DATA SOURCES rows are built
         self._gaia_param_vars = {}
         for key, label, _ in GAIA_PARAM_OPTS:
@@ -2861,21 +5450,23 @@ class StarQueryApp(tk.Tk):
 
         self._src_vars = {}
         for key, label, _ in self.TABS:
-            if key == 'vizier':
-                # VizieR: section label + individual checkbox per sub-tab
-                tk.Label(body_src, text="VizieR", bg=PANEL, fg=FG,
-                         font=(UI_FONT, 11), anchor='w').pack(fill='x', padx=8, pady=(4, 0))
-                for vk, vlabel, _ in self.VIZIER_SUBTABS:
+            if key in self.SUBTAB_GROUPS:
+                # Group tab: collapsible sub-section with individual checkboxes
+                group_body = self._collapsible_section(body_src, label)
+                for vk, vlabel, _ in self.SUBTAB_GROUPS[key]:
                     vvar = tk.BooleanVar(value=True)
                     self._src_vars[vk] = vvar
-                    tk.Checkbutton(body_src, text=vlabel, variable=vvar,
+                    tk.Checkbutton(group_body, text=vlabel, variable=vvar,
                                    bg=PANEL, fg=FG, selectcolor=ENT,
                                    activebackground=PANEL, activeforeground=FG,
                                    anchor='w', font=(UI_FONT, 11)).pack(
                                        fill='x', padx=(22, 4), pady=1)
+                    if vk == 'vsx':
+                        self._build_vsx_filters(group_body)
                     if vk == 'wds':
-                        self._build_wds_filters(body_src)
+                        self._build_wds_filters(group_body)
                 continue
+            # Plain main tab (SIMBAD, Gaia DR3)
             var = tk.BooleanVar(value=True)
             self._src_vars[key] = var
             row_f = tk.Frame(body_src, bg=PANEL)
@@ -2890,12 +5481,8 @@ class StarQueryApp(tk.Tk):
                           activebackground=PANEL, activeforeground=FG,
                           cursor='hand2',
                           command=self._show_simbad_meas_popup).pack(side='right', padx=(0, 6))
-                # SIMBAD filters — collapsible section under SIMBAD row
                 self._build_simbad_filters(body_src)
-            if key == 'vsx':
-                # VSX filters — collapsible section under AAVSO VSX row
-                self._build_vsx_filters(body_src)
-            if key == 'gaia':
+            if key in ('gaia', 'gaia4'):
                 tk.Button(row_f, text='⚙', bg=PANEL, fg=ACC,
                           relief='flat', bd=0, font=(UI_FONT, 12),
                           activebackground=PANEL, activeforeground=FG,
@@ -2904,17 +5491,13 @@ class StarQueryApp(tk.Tk):
 
         ttk.Separator(parent, orient='horizontal').pack(fill='x', padx=10, pady=8)
 
-        # Buttons
-        ttk.Button(parent, text="▶  Run Query", style='Accent.TButton',
-                   command=self._run_query).pack(fill='x', padx=10, pady=2)
+        # Secondary action buttons — below Data Sources
         ttk.Button(parent, text="⬇  Export to Excel",
                    command=self._export_excel).pack(fill='x', padx=10, pady=2)
         ttk.Button(parent, text="⬇  Export to CSV",
                    command=self._export_csv).pack(fill='x', padx=10, pady=2)
         ttk.Button(parent, text="✕  Clear Results",
-                   command=self._clear_all).pack(fill='x', padx=10, pady=2)
-        ttk.Button(parent, text="📂  Import Batch…",
-                   command=self._import_batch).pack(fill='x', padx=10, pady=(2, 8))
+                   command=self._clear_all).pack(fill='x', padx=10, pady=(2, 8))
 
         # Batch navigator (hidden until a batch is loaded)
         self._batch_nav_frame = tk.Frame(parent, bg=PANEL, relief='flat', bd=0)
@@ -3258,16 +5841,9 @@ class StarQueryApp(tk.Tk):
         self._notebook = nb
         nb.bind('<<NotebookTabChanged>>', self._on_tab_changed)
 
-        _NEA_NOTE = (
-            "Source: NASA Exoplanet Archive — Planetary Systems Composite Parameters (pscomppars). "
-            "One row per planet; each parameter drawn from the most authoritative reference "
-            "as curated by the NEA team."
-        )
         for key, label, cols in self.TABS:
-            if key == 'vizier':
-                self._build_vizier_tab(label)
-            elif key == 'nea':
-                self._build_tab(key, label, cols, note_text=_NEA_NOTE)
+            if key in self.SUBTAB_GROUPS:
+                self._build_subtab_group(key, label, self.SUBTAB_GROUPS[key])
             else:
                 self._build_tab(key, label, cols)
 
@@ -3300,8 +5876,13 @@ class StarQueryApp(tk.Tk):
         self._detail_text.grid(row=0, column=0, sticky='nsew')
         detail_vsb.grid(row=0, column=1, sticky='ns')
 
-    def _build_vizier_tab(self, outer_label):
-        """Build the VizieR outer tab containing a sub-notebook for each VizieR catalog."""
+    def _build_subtab_group(self, outer_key, outer_label, subtabs):
+        """Build an outer tab containing a sub-notebook for each sub-catalog."""
+        _NEA_NOTE = (
+            "Source: NASA Exoplanet Archive — Planetary Systems Composite Parameters (pscomppars). "
+            "One row per planet; each parameter drawn from the most authoritative reference "
+            "as curated by the NEA team."
+        )
         tab_frame = ttk.Frame(self._notebook)
         tab_frame.columnconfigure(0, weight=1)
         tab_frame.rowconfigure(0, weight=1)
@@ -3309,11 +5890,13 @@ class StarQueryApp(tk.Tk):
 
         sub_nb = ttk.Notebook(tab_frame)
         sub_nb.grid(row=0, column=0, sticky='nsew')
-        self._vizier_notebook = sub_nb
-        sub_nb.bind('<<NotebookTabChanged>>', self._on_vizier_subtab_changed)
+        self._sub_notebooks[outer_key] = sub_nb
+        sub_nb.bind('<<NotebookTabChanged>>',
+                    lambda e, ok=outer_key: self._on_subtab_changed(ok))
 
-        for key, label, cols in self.VIZIER_SUBTABS:
-            self._build_tab(key, label, cols, notebook=sub_nb)
+        for key, label, cols in subtabs:
+            note = _NEA_NOTE if key == 'nea' else None
+            self._build_tab(key, label, cols, notebook=sub_nb, note_text=note)
 
     def _build_tab(self, key, label, cols, notebook=None, note_text=None):
         nb = notebook if notebook is not None else self._notebook
@@ -3415,9 +5998,13 @@ class StarQueryApp(tk.Tk):
         pb.start(15)
 
         self._start_spinner(key, msg)
+        self._set_tab_state(key, 'run')
 
     def _banner_done(self, key, n):
         self._stop_spinner(key)
+        pb = self._progress_bar[key]
+        pb.stop()
+        pb.grid_remove()
 
         if n > 0:
             outer = self._banner_outer[key]
@@ -3430,6 +6017,7 @@ class StarQueryApp(tk.Tk):
             outer.config(bg=BANNER_ERR_BG)
             lbl = self._banner_label[key]
             lbl.config(bg=BANNER_ERR_BG, fg=BANNER_ERR_FG, text="✗  No results")
+        self._set_tab_state(key, 'ok' if n > 0 else 'none')
 
     def _banner_ready(self, key):
         self._stop_spinner(key)
@@ -3440,6 +6028,7 @@ class StarQueryApp(tk.Tk):
         outer.config(bg=PANEL)
         lbl = self._banner_label[key]
         lbl.config(bg=PANEL, fg=BANNER_NS_FG, text="Ready")
+        self._set_tab_state(key, None)
 
     def _banner_not_searched(self, key):
         self._stop_spinner(key)
@@ -3450,15 +6039,33 @@ class StarQueryApp(tk.Tk):
         outer.config(bg=BANNER_NS_BG)
         lbl = self._banner_label[key]
         lbl.config(bg=BANNER_NS_BG, fg=BANNER_NS_FG, text="Not searched")
+        self._set_tab_state(key, None)
+
+    def _banner_unavailable(self, key):
+        """Show when a catalog's data source is confirmed inaccessible."""
+        self._stop_spinner(key)
+        pb = self._progress_bar[key]
+        pb.stop()
+        pb.grid_remove()
+        outer = self._banner_outer[key]
+        outer.config(bg=BANNER_NS_BG)
+        lbl = self._banner_label[key]
+        lbl.config(bg=BANNER_NS_BG, fg=BANNER_NS_FG, text="⚠  Catalog N/A")
+        self._set_tab_state(key, 'none')
+        self._on_query_complete()
 
     def _banner_error(self, key, msg):
         self._stop_spinner(key)
+        pb = self._progress_bar[key]
+        pb.stop()
+        pb.grid_remove()
         outer = self._banner_outer[key]
         outer.config(bg=BANNER_ERR_BG)
         lbl = self._banner_label[key]
         # Truncate long error messages
         short_msg = msg[:80] + '...' if len(msg) > 80 else msg
         lbl.config(bg=BANNER_ERR_BG, fg=BANNER_ERR_FG, text=f"✗  Error: {short_msg}")
+        self._set_tab_state(key, 'err')
         self._on_query_complete()
 
     # ──────────────────────────────────────────────────────────
@@ -3637,6 +6244,7 @@ class StarQueryApp(tk.Tk):
                 if self._gaia_param_vars[opt_key].get():
                     gaia_extra.extend(col_list)
 
+        self._query_stop.clear()
         self._set_status("Running query...")
         self._resolved_var.set('')
         self._last_query_mode = mode
@@ -3647,16 +6255,21 @@ class StarQueryApp(tk.Tk):
         # Count threads about to be fired (for batch completion tracking)
         pending = 0
         for key, label, cols in self.TABS:
-            if key == 'vizier':
-                pending += sum(1 for vk, _, _ in self.VIZIER_SUBTABS
+            if key in self.SUBTAB_GROUPS:
+                pending += sum(1 for vk, _, _ in self.SUBTAB_GROUPS[key]
                                if self._src_vars.get(vk, tk.BooleanVar(value=True)).get())
-            elif self._src_vars[key].get():
+            elif self._src_vars.get(key, tk.BooleanVar(value=True)).get():
                 pending += 1
         self._query_pending = pending
+        if pending > 0:
+            self._global_pb.start(15)
+            if self._run_btn:
+                self._run_btn.config(text="⬛  Stop Query", style='Stop.TButton',
+                                     command=self._stop_query)
 
         for key, label, cols in self.TABS:
-            if key == 'vizier':
-                for vk, vlabel, _ in self.VIZIER_SUBTABS:
+            if key in self.SUBTAB_GROUPS:
+                for vk, vlabel, _ in self.SUBTAB_GROUPS[key]:
                     if not self._src_vars.get(vk, tk.BooleanVar(value=True)).get():
                         self._clear_tab(vk)
                         self._banner_not_searched(vk)
@@ -3671,7 +6284,7 @@ class StarQueryApp(tk.Tk):
                             daemon=True,
                         ).start()
             else:
-                if not self._src_vars[key].get():
+                if not self._src_vars.get(key, tk.BooleanVar(value=True)).get():
                     self._clear_tab(key)
                     self._banner_not_searched(key)
                     self._update_tab_text(key, label, None)
@@ -3686,6 +6299,13 @@ class StarQueryApp(tk.Tk):
                     ).start()
 
     def _query_worker(self, key, label, mode, name, ra_deg, dec_deg, radius, flt, gaia_extra=None):
+        # If stop was requested before this thread got the chance to run, cancel immediately.
+        if self._query_stop.is_set():
+            self.after(0, self._banner_not_searched, key)
+            self.after(0, self._update_tab_text, key, label, None)
+            self.after(0, self._on_query_complete)
+            return
+
         pm  = flt['period_min']
         pM  = flt['period_max']
         mm  = flt['mag_min']
@@ -3808,6 +6428,12 @@ class StarQueryApp(tk.Tk):
                 else:
                     results = query_gaia(ra_deg, dec_deg, radius, status_cb, extra_cols=gaia_extra)
 
+            elif key == 'gaia4':
+                if mode == 'name':
+                    results = query_gaia4_by_name(name, radius, status_cb, extra_cols=gaia_extra)
+                else:
+                    results = query_gaia4(ra_deg, dec_deg, radius, status_cb, extra_cols=gaia_extra)
+
             elif key == 'nea':
                 if mode == 'name':
                     results = query_nea_by_name(name, status_cb)
@@ -3818,12 +6444,79 @@ class StarQueryApp(tk.Tk):
                 self.after(0, self._update_tab_text, 'nea', 'NEA', len(results))
                 return
 
+            # ── New VizieR / IRSA catalogs (v1.4.0) ──
+            elif key == 'asassn':
+                if mode == 'name':
+                    results = query_asassn_by_name(name, radius, status_cb)
+                else:
+                    results = query_asassn(ra_deg, dec_deg, radius, status_cb) if ra_deg is not None else []
+            elif key == 'panstarrs':
+                if mode == 'name':
+                    results = query_panstarrs_by_name(name, radius, status_cb)
+                else:
+                    results = query_panstarrs(ra_deg, dec_deg, radius, status_cb) if ra_deg is not None else []
+            elif key == 'skymapper':
+                if mode == 'name':
+                    results = query_skymapper_by_name(name, radius, status_cb)
+                else:
+                    results = query_skymapper(ra_deg, dec_deg, radius, status_cb) if ra_deg is not None else []
+            elif key == 'sdss':
+                if mode == 'name':
+                    results = query_sdss_by_name(name, radius, status_cb)
+                else:
+                    results = query_sdss(ra_deg, dec_deg, radius, status_cb) if ra_deg is not None else []
+            elif key == 'galex':
+                if mode == 'name':
+                    results = query_galex_by_name(name, radius, status_cb)
+                else:
+                    results = query_galex(ra_deg, dec_deg, radius, status_cb) if ra_deg is not None else []
+            elif key == 'rosat':
+                if mode == 'name':
+                    results = query_rosat_by_name(name, radius, status_cb)
+                else:
+                    results = query_rosat(ra_deg, dec_deg, radius, status_cb) if ra_deg is not None else []
+            elif key == 'ztf':
+                if mode == 'name':
+                    results = query_ztf_by_name(name, radius, status_cb)
+                else:
+                    results = query_ztf(ra_deg, dec_deg, radius, status_cb) if ra_deg is not None else []
+            elif key == 'tesstoi':
+                if mode == 'name':
+                    results = query_tess_toi_by_name(name, status_cb)
+                else:
+                    results = query_tess_toi(ra_deg, dec_deg, radius, status_cb) if ra_deg is not None else []
+            elif key == 'keplerkoi':
+                if mode == 'name':
+                    results = query_kepler_koi_by_name(name, status_cb)
+                else:
+                    results = query_kepler_koi(ra_deg, dec_deg, radius, status_cb) if ra_deg is not None else []
+            elif key == 'tesstlc':
+                if mode == 'name':
+                    results = query_tess_tic_by_name(name, radius, status_cb)
+                else:
+                    results = query_tess_tic(ra_deg, dec_deg, radius, status_cb) if ra_deg is not None else []
+            elif key == 'exofop':
+                if mode == 'name':
+                    results = query_exofop_by_name(name, status_cb)
+                else:
+                    results = query_exofop(ra_deg, dec_deg, radius, status_cb) if ra_deg is not None else []
+            elif key == 'lamost':
+                if mode == 'name':
+                    results = query_lamost_by_name(name, radius, status_cb)
+                else:
+                    results = query_lamost(ra_deg, dec_deg, radius, status_cb) if ra_deg is not None else []
+
             else:
                 results = []
 
             _log.info(f'RESULT {key} | {len(results)} result(s)')
             self.after(0, self._populate, key, results)
             self.after(0, self._update_tab_text, key, label, len(results))
+
+        except CatalogUnavailableError as e:
+            _log.info(f'UNAVAILABLE {key} | {e}')
+            self.after(0, self._banner_unavailable, key)
+            self.after(0, self._update_tab_text, key, label, 0)
 
         except Exception as e:
             _log.error(f'ERROR {key} | {type(e).__name__}: {e}', exc_info=True)
@@ -3899,6 +6592,28 @@ class StarQueryApp(tk.Tk):
             values = [row.get(cid, '') for cid in col_ids]
             tag = 'odd' if i % 2 == 1 else 'even'
             tree.insert('', 'end', iid=str(i), values=values, tags=(tag,))
+        self._autosize_columns(key)
+
+    def _autosize_columns(self, key):
+        """Widen (or narrow) each results column to fit its heading and the
+        longest value, so nothing is cut off.  Measures at most the first
+        500 rows to stay quick on large results."""
+        tree = self._trees[key]
+        cols = self._tab_cols[key]
+        if not hasattr(self, '_tree_fonts'):
+            self._tree_fonts = (tkfont.Font(family=UI_FONT, size=TREE_FONT_SIZE),
+                                tkfont.Font(family=UI_FONT, size=11, weight='bold'))
+        f_row, f_head = self._tree_fonts
+        rows = self._results.get(key) or []
+        for cid, cheader, cwidth in cols:
+            w = f_head.measure(cheader) + 30          # room for a sort arrow
+            for row in rows[:500]:
+                v = row.get(cid, '')
+                if v:
+                    w = max(w, f_row.measure(str(v)) + 24)
+            if not rows:
+                w = max(w, cwidth)
+            tree.column(cid, width=w, minwidth=50, stretch=False)
 
     def _clear_tab(self, key, silent=False):
         tree = self._trees[key]
@@ -3916,8 +6631,8 @@ class StarQueryApp(tk.Tk):
 
     def _clear_all(self):
         for key, label, cols in self.TABS:
-            if key == 'vizier':
-                for vk, vlabel, _ in self.VIZIER_SUBTABS:
+            if key in self.SUBTAB_GROUPS:
+                for vk, vlabel, _ in self.SUBTAB_GROUPS[key]:
                     self._clear_tab(vk)
                     self._update_tab_text(vk, vlabel, None)
             else:
@@ -3956,44 +6671,99 @@ class StarQueryApp(tk.Tk):
             else:
                 self._trees[key].heading(cid, text=cheader)
 
-    def _update_tab_text(self, key, base_label, n):
-        vizier_keys = {k for k, _, _ in self.VIZIER_SUBTABS}
+    # ── Tab status dots ──────────────────────────────────────
+    # amber = still searching, green = results, grey = no results / N/A,
+    # red = failed, none (transparent) = not searched.  A group tab shows the
+    # most urgent state of its catalogs and how many are still running.
+    _TAB_DOT_COLORS = {'run': '#E8A33D', 'ok': '#5FBF6F', 'none': '#7A7F95',
+                       'err': '#E05A5A', None: None}
+    _TAB_STATE_RANK = ('run', 'err', 'ok', 'none')
 
+    def _tab_dot(self, state):
+        if not hasattr(self, '_tab_dots'):
+            self._tab_dots = {}
+            size, r = 12, 4.5
+            for st, color in self._TAB_DOT_COLORS.items():
+                img = tk.PhotoImage(width=size, height=size)   # transparent
+                if color:
+                    c = (size - 1) / 2.0
+                    for yy in range(size):
+                        for xx in range(size):
+                            if (xx - c) ** 2 + (yy - c) ** 2 <= r * r:
+                                img.put(color, (xx, yy))
+                self._tab_dots[st] = img
+        return self._tab_dots.get(state, self._tab_dots[None])
+
+    def _set_tab_state(self, key, state):
+        if not hasattr(self, '_tab_state'):
+            self._tab_state = {}
+        self._tab_state[key] = state
+        try:
+            self._refresh_tab_indicators()
+        except Exception as exc:
+            _log.debug(f'tab indicator refresh failed: {exc}')
+
+    def _refresh_tab_indicators(self):
+        states = getattr(self, '_tab_state', {})
+        nb = self._notebook
+        for i, (k, lbl, _) in enumerate(self.TABS):
+            subtabs = self.SUBTAB_GROUPS.get(k)
+            if subtabs:
+                sub_nb = self._sub_notebooks.get(k)
+                sub_states = []
+                for j, (sk, _, _) in enumerate(subtabs):
+                    st = states.get(sk)
+                    sub_states.append(st)
+                    if sub_nb is not None:
+                        sub_nb.tab(j, image=self._tab_dot(st), compound='left')
+                group = next((s for s in self._TAB_STATE_RANK if s in sub_states), None)
+                total = sum(len(self._results.get(sk) or []) for sk, _, _ in subtabs)
+                running = sub_states.count('run')
+                raw = lbl if total == 0 else f"{lbl} ({total})"
+                if running:
+                    raw += f" · {running} running"
+                nb.tab(i, text=raw.ljust(16), image=self._tab_dot(group), compound='left')
+            else:
+                nb.tab(i, image=self._tab_dot(states.get(k)), compound='left')
+
+    def _update_tab_text(self, key, base_label, n):
         def _tab_text(text, min_w):
             return text.ljust(min_w)
 
-        if key in vizier_keys:
-            sub_nb = self._vizier_notebook
-            for i, (k, lbl, _) in enumerate(self.VIZIER_SUBTABS):
-                if k == key:
-                    raw = lbl if n is None else f"{lbl} ({n})"
-                    sub_nb.tab(i, text=_tab_text(raw, 14))
-                    break
-            total = sum(len(self._results[k]) for k, _, _ in self.VIZIER_SUBTABS)
-            nb = self._notebook
-            for i, (k, lbl, _) in enumerate(self.TABS):
-                if k == 'vizier':
-                    nb.tab(i, text=_tab_text(f"VizieR ({total})", 16))
-                    break
+        # Check if this key belongs to a sub-tab group
+        for outer_key, subtabs in self.SUBTAB_GROUPS.items():
+            if any(k == key for k, _, _ in subtabs):
+                sub_nb = self._sub_notebooks.get(outer_key)
+                if sub_nb:
+                    for i, (k, lbl, _) in enumerate(subtabs):
+                        if k == key:
+                            raw = lbl if n is None else f"{lbl} ({n})"
+                            sub_nb.tab(i, text=_tab_text(raw, 14))
+                            break
+                # Outer tab: total count + running count + status dot
+                self._refresh_tab_indicators()
+                return
 
-        else:
-            nb = self._notebook
-            for i, (k, lbl, _) in enumerate(self.TABS):
-                if k == key:
-                    raw = base_label if n is None else f"{base_label} ({n})"
-                    nb.tab(i, text=_tab_text(raw, 16))
-                    break
+        # Plain main tab (SIMBAD, Gaia DR3)
+        nb = self._notebook
+        for i, (k, lbl, _) in enumerate(self.TABS):
+            if k == key:
+                raw = base_label if n is None else f"{base_label} ({n})"
+                nb.tab(i, text=_tab_text(raw, 16))
+                break
 
     def _active_tab_key(self):
         nb = self._notebook
         idx = nb.index(nb.select())
         key = self.TABS[idx][0]
-        if key == 'vizier' and self._vizier_notebook is not None:
-            try:
-                sub_idx = self._vizier_notebook.index(self._vizier_notebook.select())
-                return self.VIZIER_SUBTABS[sub_idx][0]
-            except Exception:
-                return self.VIZIER_SUBTABS[0][0]
+        if key in self.SUBTAB_GROUPS:
+            sub_nb = self._sub_notebooks.get(key)
+            if sub_nb is not None:
+                try:
+                    sub_idx = sub_nb.index(sub_nb.select())
+                    return self.SUBTAB_GROUPS[key][sub_idx][0]
+                except Exception:
+                    return self.SUBTAB_GROUPS[key][0][0]
         return key
 
     # ──────────────────────────────────────────────────────────
@@ -4035,7 +6805,7 @@ class StarQueryApp(tk.Tk):
             self._active_simbad_row = None
             self._active_vsx_row    = row
             self._render_vsx_detail(row)
-        elif key in self._VIZIER_CAT_REFS:
+        elif key in self._VIZIER_CAT_REFS or key == 'gaia4':
             self._active_simbad_row = None
             self._render_vizier_detail(key, row)
         else:
@@ -4059,12 +6829,16 @@ class StarQueryApp(tk.Tk):
             return
         self._show_row_detail(key, idx)
 
-    def _on_vizier_subtab_changed(self, event=None):
-        """Update detail panel when the user switches VizieR sub-tabs."""
+    def _on_subtab_changed(self, outer_key, event=None):
+        """Update detail panel when the user switches sub-tabs in any group tab."""
         self.after(10, self._auto_size_pane)
+        sub_nb = self._sub_notebooks.get(outer_key)
+        if sub_nb is None:
+            return
+        subtabs = self.SUBTAB_GROUPS[outer_key]
         try:
-            sub_idx = self._vizier_notebook.index(self._vizier_notebook.select())
-            key = self.VIZIER_SUBTABS[sub_idx][0]
+            sub_idx = sub_nb.index(sub_nb.select())
+            key = subtabs[sub_idx][0]
         except Exception:
             return
         tree = self._trees[key]
@@ -4091,8 +6865,8 @@ class StarQueryApp(tk.Tk):
             key = self.TABS[idx][0]
         except Exception:
             return
-        if key == 'vizier':
-            self._on_vizier_subtab_changed()
+        if key in self.SUBTAB_GROUPS:
+            self._on_subtab_changed(key)
             return
         tree = self._trees[key]
         sel  = tree.selection()
@@ -4116,7 +6890,7 @@ class StarQueryApp(tk.Tk):
 
         def _q(adql):
             try:
-                r = _http_post(SIMBAD_TAP,
+                r = _simbad_post(
                                data={**params_base, 'QUERY': adql}, timeout=30)
                 if not r.ok:
                     import re as _re
@@ -4231,8 +7005,9 @@ WHERE b.main_id = '{safe_id}'
             # Fallback: ASCII scrape (no titles)
             _BIBPAT = re.compile(r'[12]\d{3}[A-Za-z&][A-Za-z0-9&.]{13}[A-Z]')
             try:
-                _simid_resp = _http_get(
-                    "https://simbad.cds.unistra.fr/simbad/sim-id"
+                _simid_resp = _simbad_request(
+                    'GET',
+                    "/simbad/sim-id"
                     f"?output.format=ASCII&Ident={urllib.parse.quote(main_id)}",
                     timeout=20
                 )
@@ -4262,8 +7037,8 @@ WHERE b.main_id = '{safe_id}'
         plx_rows = []
         for r in plx_data:
             try:
-                plx  = float(r[0])
-                err  = float(r[1]) if r[1] is not None else None
+                plx  = _rf(r[0])
+                err  = _rf(r[1]) if r[1] is not None else None
                 bc   = str(r[2]).strip() if r[2] else None
                 dist = 1000.0 / plx if plx > 0 else None
                 plx_rows.append((plx, err, dist, bc))
@@ -4274,9 +7049,9 @@ WHERE b.main_id = '{safe_id}'
         pm_rows = []
         for r in pm_data:
             try:
-                pmra = float(r[0]);  pmde = float(r[1])
-                era  = float(r[2]) if r[2] is not None else None
-                ede  = float(r[3]) if r[3] is not None else None
+                pmra = _rf(r[0]);  pmde = _rf(r[1])
+                era  = _rf(r[2]) if r[2] is not None else None
+                ede  = _rf(r[3]) if r[3] is not None else None
                 bc   = str(r[4]).strip() if r[4] else None
                 pm_rows.append((pmra, pmde, era, ede, bc))
             except (ValueError, TypeError):
@@ -4286,9 +7061,9 @@ WHERE b.main_id = '{safe_id}'
         rv_rows = []
         for r in rv_data:
             try:
-                vel   = float(r[0])
+                vel   = _rf(r[0])
                 vtype = str(r[1]).strip() if r[1] else ''
-                err   = float(r[2]) if r[2] is not None else None
+                err   = _rf(r[2]) if r[2] is not None else None
                 bc    = str(r[3]).strip() if r[3] else None
                 rv_rows.append((vel, vtype, err, bc))
             except (ValueError, TypeError):
@@ -4299,8 +7074,8 @@ WHERE b.main_id = '{safe_id}'
         for r in flux_data:
             try:
                 band = str(r[0]).strip() if r[0] else None
-                val  = float(r[1]) if r[1] is not None else None
-                err  = float(r[2]) if r[2] is not None else None
+                val  = _rf(r[1]) if r[1] is not None else None
+                err  = _rf(r[2]) if r[2] is not None else None
                 bc   = str(r[3]).strip() if r[3] else None
                 if band and val is not None:
                     flux_rows.append((band, val, err, bc))
@@ -4310,9 +7085,9 @@ WHERE b.main_id = '{safe_id}'
         # Parse mesFe_H
         fe_h_rows = []
         for r in feh_data:
-            teff    = float(r[0]) if r[0] is not None else None
-            log_g   = float(r[1]) if r[1] is not None else None
-            fe_h    = float(r[2]) if r[2] is not None else None
+            teff    = _rf(r[0]) if r[0] is not None else None
+            log_g   = _rf(r[1]) if r[1] is not None else None
+            fe_h    = _rf(r[2]) if r[2] is not None else None
             bibcode = str(r[3]).strip() if r[3] else None
             if any(v is not None for v in (teff, log_g, fe_h)):
                 fe_h_rows.append((teff, log_g, fe_h, bibcode))
@@ -4321,8 +7096,8 @@ WHERE b.main_id = '{safe_id}'
         rot_rows = []
         for r in rot_data:
             try:
-                vsini = float(r[0]) if r[0] is not None else None
-                err   = float(r[1]) if r[1] is not None else None
+                vsini = _rf(r[0]) if r[0] is not None else None
+                err   = _rf(r[1]) if r[1] is not None else None
                 bc    = str(r[2]).strip() if r[2] else None
                 if vsini is not None:
                     rot_rows.append((vsini, err, bc))
@@ -4333,8 +7108,8 @@ WHERE b.main_id = '{safe_id}'
         dist_rows = []
         for r in dist_data:
             try:
-                dist = float(r[0]) if r[0] is not None else None
-                err  = float(r[1]) if r[1] is not None else None
+                dist = _rf(r[0]) if r[0] is not None else None
+                err  = _rf(r[1]) if r[1] is not None else None
                 unit = str(r[2]).strip() if r[2] else 'pc'
                 bc   = str(r[3]).strip() if r[3] else None
                 if dist is not None:
@@ -4367,6 +7142,116 @@ WHERE b.main_id = '{safe_id}'
 
     def _dash(self, val):
         return val if val else '—'
+
+    def _gaia4_detail_lines(self, row, _fld, _meas):
+        """Extra detail-panel sections for a Gaia DR4 row (sections with no
+        data are omitted)."""
+        g = row.get
+        out = ['', _fld('Ref epoch', g('Epoch'))]
+        if g('GRVS'):
+            out.append(_fld('G_RVS mag', g('GRVS'), 'mag'))
+        if g('VBroad'):
+            out.append(_meas('Line broadening', 'VBroad', 'VBroadErr', 'km/s'))
+        flags = [lbl for lbl, k in (('astrometry', 'UnrelAstro'), ('G photometry', 'UnrelGPhot'))
+                 if str(g(k, '')).lower() == 'true']
+        if flags:
+            out.append(_fld('⚠ Unreliable', ', '.join(flags)))
+
+        if any(g(k) for k in ('Teff', 'logg', 'MH', 'DistGSP', 'AG')):
+            out += ['', '─── ASTROPHYSICAL PARAMETERS ───']
+            if g('Teff'):    out.append(_fld('Teff', g('Teff'), 'K'))
+            if g('logg'):    out.append(_fld('log g', g('logg')))
+            if g('MH'):      out.append(_fld('[M/H]', g('MH'), 'dex'))
+            if g('APOrigin'): out.append(_fld('Param source', g('APOrigin')))
+            if g('DistGSP'): out.append(_fld('Distance (GSP)', g('DistGSP'), 'pc'))
+            if g('AG'):      out.append(_fld('A_G', g('AG'), 'mag'))
+            if g('EBPRP'):   out.append(_fld('E(BP-RP)', g('EBPRP'), 'mag'))
+
+        if g('VarFlag') or g('VarClass'):
+            out += ['', '─── VARIABILITY ───']
+            out.append(_fld('Flag', g('VarFlag')))
+            if g('VarClass'):
+                out.append(_fld('Best class', g('VarClass')))
+            if g('VarScore'):
+                out.append(_fld('Score', g('VarScore')))
+
+        if g('TrPeriod'):
+            out += ['', '─── GAIA PLANETARY TRANSIT ───',
+                    _fld('Period', g('TrPeriod'), 'd'),
+                    _fld('Depth', g('TrDepth'), 'mmag'),
+                    _fld('Duration', g('TrDur'), 'd'),
+                    _fld('Ref time', g('TrRefTime'), 'd'),
+                    _fld('N in transit', g('TrNIn'))]
+
+        if g('ExoCandID'):
+            out += ['', '─── GAIA EXOPLANET CANDIDATE ───',
+                    _fld('Candidate ID', g('ExoCandID'))]
+            if g('ExoConfID'):   out.append(_fld('Confirmed ID', g('ExoConfID')))
+            if g('ExoKnown'):    out.append(_fld('Known system', g('ExoKnown')))
+            if g('ExoOrigin'):   out.append(_fld('Origin', g('ExoOrigin')))
+            if g('ExoSolution'): out.append(_fld('Solution', g('ExoSolution')))
+            if g('ExoComments'): out.append(_fld('Comments', g('ExoComments')))
+
+        if g('NSSType'):
+            out += ['', '─── BINARY ORBIT (NSS) ───',
+                    _fld('Solution', g('NSSType')),
+                    _meas('Period', 'NSSPeriod', 'NSSPerErr', 'd')]
+            if g('NSSEcc'): out.append(_meas('Eccentricity', 'NSSEcc', 'NSSEccErr', ''))
+            if g('NSSK1'):  out.append(_fld('K1', g('NSSK1'), 'km/s'))
+            if g('NSSq'):   out.append(_fld('Mass ratio', g('NSSq')))
+            if g('NSSSig'): out.append(_fld('Significance', g('NSSSig')))
+
+        for i, d in enumerate(g('_pairs') or []):
+            hdr = '─── RESOLVED DOUBLE (physical pair) ───' if i == 0 else '─── RESOLVED DOUBLE (another pair) ───'
+            prim = 'this star' if d['role'] == 'primary' else d['comp']
+            sec  = d['comp'] if d['role'] == 'primary' else 'this star'
+            out += ['', hdr,
+                    _fld('Primary (A)', prim),
+                    _fld('Secondary (B)', sec)]
+            if d.get('compG'):
+                out.append(_fld('Companion G', d['compG'], 'mag'))
+            out += [_fld('Separation ρ', d.get('sep_mas_txt', ''), 'mas'),
+                    _fld('Offsets (B−A)', f"ΔRA {d.get('dra_txt') or '—'}°, ΔDec {d.get('ddec_txt') or '—'}°"
+                                          if (d.get('dra_txt') or d.get('ddec_txt')) else ''),
+                    _fld('Position angle θ', format(d['theta'], '.1f') + '°  (calculated from the offsets)'
+                                             if d['theta'] is not None else ''),
+                    _fld('Epoch', f'{_GAIA4_REF_EPOCH}  (B relative to A, θ from N through E)')]
+            if d.get('sep_au_txt'):
+                out.append(_fld('Separation', d['sep_au_txt'], 'AU'))
+            if d.get('dpmra_txt') or d.get('dpmdec_txt'):
+                out.append(_fld('Relative PM (B−A)',
+                                f"RA {d.get('dpmra_txt') or '—'}, Dec {d.get('dpmdec_txt') or '—'}",
+                                'mas/yr'))
+            out.append(_fld('Gaia model', d['type']))
+
+        if g('RPOPeriod'):
+            out += ['', '─── RESOLVED-PAIR ORBIT (Gaia DR4) ───',
+                    _fld('Companion', g('RPOComp')),
+                    _fld('Period', g('RPOPeriod'), 'd'),
+                    _fld('Semi-major axis', g('RPOa'), 'mas'),
+                    _fld('Eccentricity', g('RPOe')),
+                    _fld('Inclination', g('RPOi') + '°' if g('RPOi') else ''),
+                    _fld('Node (Ω)', g('RPONode') + '°' if g('RPONode') else ''),
+                    _fld('Periastron arg (ω)', g('RPOArgP') + '°' if g('RPOArgP') else ''),
+                    _fld('Periastron (T)', g('RPOTperi'), 'd from 2017.5')]
+            if g('RPOM1'): out.append(_fld('Mass A', g('RPOM1'), 'M☉'))
+            if g('RPOM2'): out.append(_fld('Mass B', g('RPOM2'), 'M☉'))
+            if g('RPORho'):
+                out.append(_fld('ρ / θ now',
+                                f"{g('RPORho')}″ / {g('RPOTheta')}°  (predicted for {g('RPOEpoch')})"))
+
+        for i, (_sep, comp, sep_txt) in enumerate(g('_optical') or []):
+            if i == 0:
+                out += ['', '─── OPTICAL PAIR (chance alignment) ───']
+            out.append(_fld('Neighbour', f"{comp}  at {sep_txt or '—'} mas"))
+
+        if g('DR3ID'):
+            out += ['', '─── GAIA DR3 CROSS-MATCH ───',
+                    _fld('DR3 source ID', g('DR3ID')),
+                    _fld('Separation', g('DR3Sep_mas'), 'mas'),
+                    _fld('ΔG', g('DR3dG'), 'mag'),
+                    _fld('Probable match', g('DR3Probable'))]
+        return out
 
     def _format_detail(self, key, row):
         d = self._dash
@@ -4607,7 +7492,7 @@ WHERE b.main_id = '{safe_id}'
                 _fld('Reference', row.get('Ref')),
             ]
             return '\n'.join(lines)
-        elif key == 'gaia':
+        elif key in ('gaia', 'gaia4'):
             W = 20
             def _fld(lbl, val, unit=''):
                 v = d(val)
@@ -4645,9 +7530,257 @@ WHERE b.main_id = '{safe_id}'
                 lines += ['', _meas('Radial velocity', 'RV', 'RVErr', 'km/s')]
             if row.get('RUWE'):
                 lines.append(_fld('RUWE', row.get('RUWE')))
+            if key == 'gaia4':
+                lines += self._gaia4_detail_lines(row, _fld, _meas)
             return '\n'.join(lines)
         elif key == 'nea':
             return self._format_detail_nea(row)
+
+        # ── New v1.4.0 catalogs ────────────────────────────────
+        elif key == 'asassn':
+            W = 18
+            def _fld(lbl, val, unit=''):
+                v = d(val); return f"{(lbl+':'):<{W}}{v}" + (f" {unit}" if unit and v != '—' else '')
+            return '\n'.join([
+                _fld('Name',      row.get('Name')),
+                _fld('RA',        _ra_with_deg(row.get('RA_hms'))),
+                _fld('Dec',       _dec_with_deg(row.get('Dec_dms'))),
+                _fld('Dist',      row.get('Dist_arcsec'), '"'),
+                '',
+                _fld('Var type',  row.get('VarType')),
+                _fld('Period',    row.get('Period'), 'd'),
+                _fld('V mag',     row.get('Vmag')),
+                _fld('Amplitude', row.get('Amplitude'), 'mag'),
+            ])
+
+        elif key == 'panstarrs':
+            W = 18
+            def _fld(lbl, val, unit=''):
+                v = d(val); return f"{(lbl+':'):<{W}}{v}" + (f" {unit}" if unit and v != '—' else '')
+            def _phot(band, mk, ek):
+                v = d(row.get(mk)); e = row.get(ek, '')
+                return f"{(band+':'):<{W}}{v}" + (f" ± {e}" if e else '')
+            return '\n'.join([
+                _fld('Name', row.get('Name')),
+                _fld('RA',   _ra_with_deg(row.get('RA_hms'))),
+                _fld('Dec',  _dec_with_deg(row.get('Dec_dms'))),
+                _fld('Dist', row.get('Dist_arcsec'), '"'),
+                '',
+                _phot('g', 'gmag', 'e_gmag'),
+                _phot('r', 'rmag', 'e_rmag'),
+                _phot('i', 'imag', 'e_imag'),
+                _phot('z', 'zmag', 'e_zmag'),
+                _phot('y', 'ymag', 'e_ymag'),
+            ])
+
+        elif key == 'skymapper':
+            W = 18
+            def _fld(lbl, val, unit=''):
+                v = d(val); return f"{(lbl+':'):<{W}}{v}" + (f" {unit}" if unit and v != '—' else '')
+            def _phot(band, mk, ek):
+                v = d(row.get(mk)); e = row.get(ek, '')
+                return f"{(band+':'):<{W}}{v}" + (f" ± {e}" if e else '')
+            return '\n'.join([
+                _fld('Name', row.get('Name')),
+                _fld('RA',   _ra_with_deg(row.get('RA_hms'))),
+                _fld('Dec',  _dec_with_deg(row.get('Dec_dms'))),
+                _fld('Dist', row.get('Dist_arcsec'), '"'),
+                '',
+                _phot('u', 'umag', 'e_umag'),
+                _phot('g', 'gmag', 'e_gmag'),
+                _phot('r', 'rmag', 'e_rmag'),
+                _phot('i', 'imag', 'e_imag'),
+                _phot('z', 'zmag', 'e_zmag'),
+            ])
+
+        elif key == 'sdss':
+            W = 18
+            def _fld(lbl, val, unit=''):
+                v = d(val); return f"{(lbl+':'):<{W}}{v}" + (f" {unit}" if unit and v != '—' else '')
+            def _phot(band, mk, ek):
+                v = d(row.get(mk)); e = row.get(ek, '')
+                return f"{(band+':'):<{W}}{v}" + (f" ± {e}" if e else '')
+            return '\n'.join([
+                _fld('Name', row.get('Name')),
+                _fld('RA',   _ra_with_deg(row.get('RA_hms'))),
+                _fld('Dec',  _dec_with_deg(row.get('Dec_dms'))),
+                _fld('Dist', row.get('Dist_arcsec'), '"'),
+                '',
+                _phot('u', 'umag', 'e_umag'),
+                _phot('g', 'gmag', 'e_gmag'),
+                _phot('r', 'rmag', 'e_rmag'),
+                _phot('i', 'imag', 'e_imag'),
+                _phot('z', 'zmag', 'e_zmag'),
+            ])
+
+        elif key == 'galex':
+            W = 18
+            def _fld(lbl, val, unit=''):
+                v = d(val); return f"{(lbl+':'):<{W}}{v}" + (f" {unit}" if unit and v != '—' else '')
+            def _phot(band, mk, ek):
+                v = d(row.get(mk)); e = row.get(ek, '')
+                return f"{(band+':'):<{W}}{v}" + (f" ± {e}" if e else '')
+            return '\n'.join([
+                _fld('Name', row.get('Name')),
+                _fld('RA',   _ra_with_deg(row.get('RA_hms'))),
+                _fld('Dec',  _dec_with_deg(row.get('Dec_dms'))),
+                _fld('Dist', row.get('Dist_arcsec'), '"'),
+                '',
+                _phot('NUV (231 nm)', 'NUVmag', 'e_NUVmag'),
+                _phot('FUV (153 nm)', 'FUVmag', 'e_FUVmag'),
+            ])
+
+        elif key == 'rosat':
+            W = 18
+            def _fld(lbl, val, unit=''):
+                v = d(val); return f"{(lbl+':'):<{W}}{v}" + (f" {unit}" if unit and v != '—' else '')
+            return '\n'.join([
+                _fld('Name',       row.get('Name')),
+                _fld('RA',         _ra_with_deg(row.get('RA_hms'))),
+                _fld('Dec',        _dec_with_deg(row.get('Dec_dms'))),
+                _fld('Dist',       row.get('Dist_arcsec'), '"'),
+                '',
+                _fld('Count rate', row.get('Count'), 'ct/s'),
+                _fld('e_Count',    row.get('e_Count'), 'ct/s'),
+                _fld('HR1',        row.get('HR1')),
+                _fld('HR2',        row.get('HR2')),
+                _fld('Pos error',  row.get('PosErr'), '"'),
+                _fld('Exposure',   row.get('Exp'), 's'),
+            ])
+
+        elif key == 'ztf':
+            W = 18
+            def _fld(lbl, val, unit=''):
+                v = d(val); return f"{(lbl+':'):<{W}}{v}" + (f" {unit}" if unit and v != '—' else '')
+            lines = [
+                _fld('ZTF oid',  row.get('Name')),
+                _fld('RA',       _ra_with_deg(row.get('RA_hms'))),
+                _fld('Dec',      _dec_with_deg(row.get('Dec_dms'))),
+                _fld('Dist',     row.get('Dist_arcsec'), '"'),
+                '',
+            ]
+            for band, k in (('g', 'gmag'), ('r', 'rmag'), ('i', 'imag')):
+                if row.get(k):
+                    lines.append(_fld(f'{band} mean mag', row[k]))
+            for band, k in (('g', 'gnobs'), ('r', 'rnobs'), ('i', 'inobs')):
+                if row.get(k):
+                    lines.append(_fld(f'{band} N obs', row[k]))
+            return '\n'.join(lines)
+
+        elif key == 'tesstoi':
+            W = 20
+            def _fld(lbl, val, unit=''):
+                v = d(val); return f"{(lbl+':'):<{W}}{v}" + (f" {unit}" if unit and v != '—' else '')
+            return '\n'.join([
+                _fld('TOI',           row.get('Name')),
+                _fld('TIC ID',        row.get('TIC')),
+                _fld('RA',            _ra_with_deg(row.get('RA_hms'))),
+                _fld('Dec',           _dec_with_deg(row.get('Dec_dms'))),
+                _fld('T mag',         row.get('Tmag')),
+                '',
+                _fld('TFOPWG disp',   row.get('Disp')),
+                _fld('Period',        row.get('Period'), 'd'),
+                _fld('Transit epoch', row.get('TransitEpoch'), 'BJD'),
+                _fld('Depth',         row.get('Depth_ppm'), 'ppm'),
+                _fld('Duration',      row.get('Duration_hr'), 'hr'),
+                _fld('Sectors',       row.get('Sectors')),
+            ])
+
+        elif key == 'keplerkoi':
+            W = 20
+            def _fld(lbl, val, unit=''):
+                v = d(val); return f"{(lbl+':'):<{W}}{v}" + (f" {unit}" if unit and v != '—' else '')
+            lines = [
+                _fld('KOI / EPIC',    row.get('Name')),
+                _fld('RA',            _ra_with_deg(row.get('RA_hms'))),
+                _fld('Dec',           _dec_with_deg(row.get('Dec_dms'))),
+                '',
+                _fld('Disposition',   row.get('Disp')),
+                _fld('Period',        row.get('Period'), 'd'),
+            ]
+            if row.get('TransitEpoch'):
+                lines.append(_fld('Transit epoch', row.get('TransitEpoch'), 'BKJD'))
+            if row.get('Depth_ppm'):
+                lines.append(_fld('Transit depth', row.get('Depth_ppm'), 'ppm'))
+            if row.get('PlanetRad'):
+                lines.append(_fld('Planet radius', row.get('PlanetRad'), 'R⊕'))
+            return '\n'.join(lines)
+
+        elif key == 'tesstlc':
+            W = 20
+            def _fld(lbl, val, unit=''):
+                v = d(val); return f"{(lbl+':'):<{W}}{v}" + (f" {unit}" if unit and v != '—' else '')
+            return '\n'.join([
+                _fld('TIC ID',       row.get('Name')),
+                _fld('RA',           _ra_with_deg(row.get('RA_hms'))),
+                _fld('Dec',          _dec_with_deg(row.get('Dec_dms'))),
+                _fld('Dist',         row.get('Dist_arcsec'), '"'),
+                '',
+                _fld('T mag',        row.get('Tmag')),
+                _fld('e_Tmag',       row.get('e_Tmag')),
+                _fld('Teff',         row.get('Teff'), 'K'),
+                _fld('log g',        row.get('logg')),
+                _fld('Radius',       row.get('Radius'), 'R☉'),
+                _fld('Mass',         row.get('Mass'), 'M☉'),
+                _fld('Distance',     row.get('Dist_pc'), 'pc'),
+                _fld('N contam.',    row.get('Ncont')),
+            ])
+
+        elif key == 'exofop':
+            W = 20
+            def _fld(lbl, val, unit=''):
+                v = d(val); return f"{(lbl+':'):<{W}}{v}" + (f" {unit}" if unit and v != '—' else '')
+            return '\n'.join([
+                _fld('TOI',          row.get('Name')),
+                _fld('TIC ID',       row.get('TIC')),
+                _fld('RA',           _ra_with_deg(row.get('RA_hms'))),
+                _fld('Dec',          _dec_with_deg(row.get('Dec_dms'))),
+                '',
+                _fld('TFOPWG disp',  row.get('Disp')),
+                _fld('T mag',        row.get('Tmag')),
+                _fld('Period',       row.get('Period'), 'd'),
+                _fld('Transit depth',row.get('Depth_ppm'), 'ppm'),
+                _fld('Duration',     row.get('Duration_hr'), 'hr'),
+                _fld('Planet radius',row.get('PlanetRad'), 'R⊕'),
+                _fld('Sectors',      row.get('Sectors')),
+            ])
+
+        elif key == 'lamost':
+            W = 22
+            def _fld(lbl, val, unit=''):
+                v = d(val); return f"{(lbl+':'):<{W}}{v}" + (f" {unit}" if unit and v != '—' else '')
+            def _fpm(lbl, vk, ek, unit=''):
+                v = d(row.get(vk)); e = row.get(ek, '')
+                line = f"{(lbl+':'):<{W}}{v}"
+                if e and v != '—':
+                    line += f" ± {e}"
+                if unit and v != '—':
+                    line += f" {unit}"
+                return line
+            lines = [
+                _fld('Obs ID',        row.get('Name')),
+            ]
+            if row.get('Target'):
+                lines.append(_fld('Target name', row.get('Target')))
+            lines += [
+                _fld('RA',            _ra_with_deg(row.get('RA_hms'))),
+                _fld('Dec',           _dec_with_deg(row.get('Dec_dms'))),
+                _fld('Dist',          row.get('Dist_arcsec'), '"'),
+                '',
+                _fld('Spectral type', row.get('SubClass')),
+                _fpm('Teff',          'Teff',  'e_Teff',  'K'),
+                _fpm('log g',         'logg',  'e_logg'),
+                _fpm('[Fe/H]',        'FeH',   'e_FeH'),
+                _fpm('RV',            'RV',    'e_RV',    'km/s'),
+                _fpm('[α/Fe]',        'Alpha', 'e_Alpha'),
+                _fld('v sin i',       row.get('vsini'),   'km/s'),
+                '',
+                _fld('SNR (g-band)',  row.get('snrg')),
+                _fld('Gaia DR3 ID',   row.get('GaiaDR3')),
+                _fld('Gaia G mag',    row.get('Gmag')),
+            ]
+            return '\n'.join(lines)
+
         return ''
 
     def _format_detail_nea(self, row):
@@ -4658,7 +7791,7 @@ WHERE b.main_id = '{safe_id}'
                 return '\u2014'
             try:
                 fv = float(v)
-                return (format(fv, fmt) if fmt else str(v)) + (f' {unit}' if unit else '')
+                return str(v) + (f' {unit}' if unit else '')   # never rounded
             except (ValueError, TypeError):
                 return str(v) + (f' {unit}' if unit else '')
 
@@ -4833,6 +7966,14 @@ WHERE b.main_id = '{safe_id}'
             link_tag = self._make_link_tag(txt, bib)
             txt.insert('end', label, link_tag)
             txt.insert('end', f'  ({bib})')
+        if key == 'gaia4':
+            txt.insert('end', '\n\n─── CATALOG REFERENCE ──────────────────────────────────\n')
+            gtag = '_gaia4_dr_link'
+            txt.tag_configure(gtag, foreground=ACC, underline=True)
+            txt.tag_bind(gtag, '<Button-1>', lambda e: webbrowser.open(GAIA4_DR_URL))
+            txt.tag_bind(gtag, '<Enter>', lambda e: txt.config(cursor='hand2'))
+            txt.tag_bind(gtag, '<Leave>', lambda e: txt.config(cursor='arrow'))
+            txt.insert('end', 'Gaia Data Release 4 (ESA)', gtag)
         if key == 'orb6':
             pngfile = row.get('_pngfile', '').strip()
             if pngfile:
@@ -4844,6 +7985,14 @@ WHERE b.main_id = '{safe_id}'
                 txt.tag_bind(ptag, '<Enter>', lambda e: txt.config(cursor='hand2'))
                 txt.tag_bind(ptag, '<Leave>', lambda e: txt.config(cursor='arrow'))
                 txt.insert('end', 'View orbital plot (GSU/WDS)', ptag)
+        if key == 'orb6' or (key == 'gaia4' and row.get('_orbit_raw')):
+            txt.insert('end', '\n\n─── ORBIT ANIMATION ────────────────────────────────────\n')
+            atag = f"_orbanim_{id(row)}"
+            txt.tag_configure(atag, foreground=ACC, underline=True)
+            txt.tag_bind(atag, '<Button-1>', lambda e, k=key, r=row: _open_orbit_animator(self, k, r))
+            txt.tag_bind(atag, '<Enter>', lambda e: txt.config(cursor='hand2'))
+            txt.tag_bind(atag, '<Leave>', lambda e: txt.config(cursor='arrow'))
+            txt.insert('end', '▶ Animate this orbit (sky view + face-on)', atag)
         txt.config(state='disabled')
 
     def _render_nea_detail(self, row):
@@ -5122,18 +8271,26 @@ WHERE b.main_id = '{safe_id}'
         """Called by _populate, _populate_nea, and _banner_error when a tab finishes."""
         self._query_pending = max(0, self._query_pending - 1)
         if self._query_pending == 0:
-            all_query_keys = ([k for k, _, _ in self.TABS if k != 'vizier'] +
-                              [k for k, _, _ in self.VIZIER_SUBTABS])
-            for k in all_query_keys:
-                pb = self._progress_bar.get(k)
-                if pb:
-                    pb.stop()
-                    pb.grid_remove()
+            self._global_pb.stop()
+            # Restore Run Query button (only if not manually stopped — stop restores it immediately)
+            if not self._query_stop.is_set() and self._run_btn:
+                self._run_btn.config(text="▶  Run Query", style='Accent.TButton',
+                                     command=self._run_query)
             if self._batch_index >= 0:
                 if self._auto_run:
                     self._auto_run_after_id = self.after(1000, self._auto_run_next)
                 else:
                     self._update_batch_nav()
+
+    def _stop_query(self):
+        """Immediately cancel pending queries that haven't started their HTTP request yet."""
+        self._query_stop.set()
+        self._query_pending = 0
+        self._global_pb.stop()
+        if self._run_btn:
+            self._run_btn.config(text="▶  Run Query", style='Accent.TButton',
+                                 command=self._run_query)
+        self._set_status("Query stopped.")
 
     def _import_batch(self):
         import csv as _csv
@@ -5637,7 +8794,20 @@ WHERE b.main_id = '{safe_id}'
             'wds':          ('005B8E', 'CCE5FF'),
             'orb6':         ('BF8F00', 'FFF2CC'),
             'gaia':         ('C00000', 'FFDDD9'),
+            'gaia4':        ('8B0000', 'F8D7D3'),
             'nea':          ('375623', 'E2EFDA'),
+            'lamost':       ('006B6B', 'CCF0EF'),
+            'asassn':       ('C55A11', 'FCEBD6'),
+            'panstarrs':    ('2E75B6', 'DEEAF1'),
+            'skymapper':    ('31849B', 'DDEBF7'),
+            'sdss':         ('8064A2', 'E9DFF5'),
+            'galex':        ('9C2091', 'F0D5EE'),
+            'rosat':        ('BE4B48', 'F5DDDD'),
+            'ztf':          ('538135', 'E8F2E0'),
+            'tesstoi':      ('1F4E79', 'D6E4F0'),
+            'keplerkoi':    ('4472C4', 'EAF0FB'),
+            'tesstlc':      ('0070C0', 'D9ECF9'),
+            'exofop':       ('00548A', 'CCE5F4'),
         }
 
         def _coerce_val(val):
@@ -5650,11 +8820,15 @@ WHERE b.main_id = '{safe_id}'
             # Preserve codes like '000', '042' (leading zero, no decimal)
             if len(s) > 1 and s[0] == '0' and s[1] != '.':
                 return s
+            # More than 15 significant digits cannot be held exactly by an
+            # Excel number — keep those as text so nothing is rounded.
+            if len(re.sub(r'[^0-9]', '', s.split('e')[0].split('E')[0]).lstrip('0')) > 15:
+                return s
             try:
                 f = float(s)
                 if '.' not in s and 'e' not in s.lower():
                     try:
-                        return int(f)
+                        return int(s)
                     except (OverflowError, ValueError):
                         pass
                 return f
@@ -5669,7 +8843,7 @@ WHERE b.main_id = '{safe_id}'
                     return ext['nbref']
             # Gaia source IDs are 18-19 digit integers that exceed Excel's float precision;
             # force text so the full ID is preserved exactly.
-            if k == 'source_id':
+            if k in ('source_id', 'DR3ID', 'RPCompID', 'RPOComp', 'OptCompID'):
                 return str(row.get(k, ''))
             return _coerce_val(row.get(k, ''))
 
@@ -5744,7 +8918,8 @@ WHERE b.main_id = '{safe_id}'
                         cell.font = bib_font
 
         tab_labels = {k: lbl for k, lbl, _ in self.TABS if k != 'vizier'}
-        tab_labels.update({k: lbl for k, lbl, _ in self.VIZIER_SUBTABS})
+        for subtabs in self.SUBTAB_GROUPS.values():
+            tab_labels.update({k: lbl for k, lbl, _ in subtabs})
 
         wb = openpyxl.Workbook()
         wb.remove(wb.active)
@@ -5769,6 +8944,13 @@ WHERE b.main_id = '{safe_id}'
             ws.append(['Target'] + [h for _, h in col_defs])
             for target_label, row in all_rows:
                 ws.append([target_label] + [_get_val(row, k) for k, _ in col_defs])
+                # Show each number with exactly the decimals the catalog gave
+                # (Excel's General format would hide trailing zeros and cut
+                # long values).
+                for ci, (k, _) in enumerate(col_defs, start=2):
+                    fmt = _excel_exact_format(row.get(k))
+                    if fmt:
+                        ws.cell(row=ws.max_row, column=ci).number_format = fmt
             _style_ws(ws, key)
             if key == 'orb6':
                 url_col_idx = next(
@@ -5953,8 +9135,12 @@ WHERE b.main_id = '{safe_id}'
             'SIMBAD PM', 'SIMBAD RV', 'SIMBAD Rot',
             'SIMBAD Photometry', 'SIMBAD Stell Params',
             'SIMBAD Identifiers', 'SIMBAD References',
-            'AAVSO VSX', '2MASS', 'AllWISE', 'APASS', 'Tycho-2',
-            'WDS', 'Orb6', 'Gaia DR3', 'NEA',
+            'AAVSO VSX', 'ASAS-SN',
+            '2MASS', 'AllWISE', 'APASS', 'Tycho-2',
+            'Pan-STARRS', 'SkyMapper DR1.1', 'SDSS', 'GALEX', 'ROSAT', 'ZTF',
+            'WDS', 'Orb6',
+            'Gaia DR3', 'Gaia DR4', 'LAMOST DR11',
+            'NEA', 'TESS TOI', 'Kepler/K2', 'TESS TIC', 'ExoFOP',
         ]
         existing = {ws.title: ws for ws in wb.worksheets}
         ordered  = [existing[t] for t in _SHEET_ORDER if t in existing]
@@ -6003,6 +9189,175 @@ WHERE b.main_id = '{safe_id}'
             for b in bullets:
                 txt.insert("end", f"  •  {b}\n\n", "bullet")
             txt.insert("end", "\n")
+
+        entry("v1.4.0", "2026-12-10", [
+            "Tab structure redesigned: the results area is now organised into five main "
+            "tabs — SIMBAD, Variable Stars, Photometry, Gaia DR3, and Exoplanets — each "
+            "containing its own set of sub-tabs. The former standalone AAVSO VSX, VizieR, "
+            "and NEA tabs are now sub-tabs inside their respective main tabs.",
+            "Variable Stars tab: ASAS-SN Variable Stars added as a new sub-tab alongside "
+            "AAVSO VSX. Data sourced from the ASAS-SN combined variable-star catalog "
+            "(VizieR II/366/catv2021, Sep 2024), which covers ~700,000 variables "
+            "with period, amplitude, V magnitude, and classification (SR, ROT, DSCT, "
+            "ECL, etc.). Both the AAVSO VSX and ASAS-SN checkboxes in the Data Sources "
+            "panel can be toggled independently.",
+            "Photometry tab: six new photometric catalogs added alongside the existing "
+            "2MASS, AllWISE, APASS, Tycho-2, and WDS sub-tabs. (1) Pan-STARRS DR1 "
+            "(VizieR II/349/ps1) — grizy photometry for ~1.9 billion objects in the "
+            "3π survey (δ > −30°). (2) SkyMapper DR1.1 (VizieR II/358/smss) — ugriz "
+            "photometry for the southern sky (δ < +2°), complementing Pan-STARRS for "
+            "southern targets. (3) SDSS DR17 — ugriz photometry via the SDSS SkyServer "
+            "SQL API (fGetNearbyObjEq cone search); footprint ~35% of the northern sky. "
+            "(4) GALEX All-Sky Imaging Survey (VizieR II/335/galex_ais) — UV photometry "
+            "in the NUV (~231 nm) and FUV (~153 nm) bands; useful for hot stars, white "
+            "dwarfs, and chromospheric activity indicators. (5) ROSAT All-Sky Survey "
+            "Bright Source Catalog (VizieR IX/10A) — X-ray count rates and hardness "
+            "ratios; useful for coronal activity, X-ray binaries, and cataclysmic "
+            "variables. (6) ZTF Data Release (IRSA TAP, ztf_objects_dr24) — g/r/i "
+            "mean photometry plus variability statistics (N observations, χ², "
+            "concentration index) for ~4 billion objects (δ > −30°). All six new "
+            "sub-tabs have independent on/off checkboxes in the Data Sources panel.",
+            "Exoplanets tab (new): replaces the standalone NASA Exoplanet Archive tab; "
+            "NEA becomes the first sub-tab. Four new sub-tabs added: (1) TESS TOI — "
+            "human-vetted TESS Objects of Interest from NEA TAP (toi table), showing "
+            "TOI number, TIC ID, period, transit depth and duration, TFOPWG disposition "
+            "(PC/CP/FP/EB/KP), TESS magnitude, and observed sectors. Both coordinate "
+            "and name/TOI-number searches are supported. (2) Kepler/K2 — Kepler Objects "
+            "of Interest (NEA CUMULATIVE table) and K2 planet candidates (NEA k2pandc "
+            "table), with KOI/EPIC ID, disposition, period, and depth. (3) TESS TIC — "
+            "TESS Input Catalog v8.2 (VizieR IV/39/tic82), showing stellar parameters "
+            "(Teff, log g, radius, mass, distance, Tmag, and neighbour-count Ncont) for "
+            "all-sky targets regardless of whether TESS observed them. (4) ExoFOP-TESS — "
+            "community follow-up observations for TESS TOIs from the IPAC REST/CSV API, "
+            "showing TOI number, TIC ID, TESS magnitude, period, planet radius, TFOPWG "
+            "disposition, and observed sectors.",
+            "Stop Query button: while a query is running, the Run Query button transforms "
+            "into a red Stop Query button. Clicking it cancels any catalog queries that "
+            "have not yet started; queries already in flight are allowed to finish. The "
+            "button reverts to Run Query automatically when all threads complete.",
+            "HTTP error diagnostics: when a catalog server returns an HTTP ≥ 400 error, "
+            "the first 500 characters of the error response body are now written to the "
+            "log at WARNING level, making it easier to distinguish malformed queries from "
+            "server-side outages.",
+            "Spectroscopy tab (new): LAMOST DR11 (VizieR V/162/dr11sl, 108.6 million "
+            "observations) added as a new top-level tab. Columns include spectral "
+            "sub-class, Teff ± err, log g ± err, [Fe/H] ± err, RV ± err, [α/Fe] ± err, "
+            "v sin i, g-band SNR, and Gaia DR3 cross-ID. Coordinate and name searches "
+            "are both supported.",
+            "Catalog data audit: comprehensive review of all catalogs for missing "
+            "available columns. Fixes applied: (1) Pan-STARRS — photometric errors "
+            "e_imag, e_zmag, e_ymag now stored and displayed (were fetched from server "
+            "but silently discarded). (2) SkyMapper — photometric errors e_imag, e_umag, "
+            "e_zmag added; e_uPSF and e_zPSF now included in the VizieR query. "
+            "(3) SDSS — photometric errors e_imag and e_zmag now stored. (4) ROSAT — "
+            "position error (PosErr), count-rate error (e_Count), and exposure time "
+            "(Exp) added to the query and detail panel. (5) ZTF — i-band observation "
+            "count (inobs) now tracked alongside the g- and r-band counts. (6) TESS TIC "
+            "— Tmag error (e_Tmag) added to the query and detail panel. (7) TESS TOI — "
+            "transit epoch (pl_tranmid, BJD) added to both coordinate and name queries. "
+            "(8) Kepler/K2 — transit epoch (BKJD), transit depth (ppm), and planet "
+            "radius (R⊕) added to KOI queries; planet radius added for K2 candidates. "
+            "(9) ExoFOP — transit depth (ppm) and transit duration (hr) now stored from "
+            "the CSV download.",
+            "Batch export: eleven catalogs that were missing from the Excel export are "
+            "now included — ASAS-SN, Pan-STARRS, SkyMapper, SDSS, GALEX, ROSAT, ZTF, "
+            "TESS TOI, Kepler/K2, TESS TIC, and ExoFOP. Each gets its own styled "
+            "worksheet with all available columns. Sheet order follows the tab layout.",
+            "Name resolver fix: 'Gaia NNNN' identifiers (omitting 'DR3') now resolve "
+            "correctly. Added a substring LIKE fallback in the SIMBAD identifier search "
+            "and a dedicated shortcut that queries the Gaia TAP directly when the "
+            "input is of the form 'Gaia <source_id>'.",
+            "Orb6 restored: the Sixth Orbit Catalog sub-tab was unintentionally "
+            "dropped when the tabs were reorganised. It is back in the Photometry "
+            "tab next to WDS, with its Data Sources checkbox.",
+            "Orb6 fix: systems with more than one published orbit (for example "
+            "α Cen AB and AC) previously showed only the last orbit listed in the "
+            "catalog, hiding about 370 of the ~4,050 orbits. All orbits are now "
+            "returned.",
+            "SIMBAD mirror failover: if the primary SIMBAD server (CDS Strasbourg) "
+            "is unavailable, queries automatically retry on the official mirrors at "
+            "CfA Harvard and IDIA (South Africa). The app keeps using whichever "
+            "server last answered, so later queries don't wait on a dead server. "
+            "Name resolution for every tab depends on SIMBAD, so this keeps name "
+            "searches working during CDS outages.",
+            "Gaia DR4 tab (new): queries ESA's Gaia Data Release 4 alongside the "
+            "existing Gaia DR3 tab. Shows the same photometry and astrometry (the "
+            "Gaia ⚙ parameter choices apply to both tabs) at DR4's 2017.5 reference "
+            "epoch, plus astrophysical parameters (Teff, log g, [M/H], GSP-Phot "
+            "distance, A_G, E(BP-RP)), Gaia's photometric variability flag, best "
+            "class and score, line broadening, G_RVS magnitude, and unreliable-"
+            "astrometry/photometry warnings. Each result is cross-matched to its "
+            "Gaia DR3 source ID, and the detail panel adds Gaia exoplanet-candidate, "
+            "planetary-transit, and two-body binary-orbit (NSS) solutions when the "
+            "source has them. Name search accepts 'Gaia DR4 <id>', 'Gaia DR3 <id>' "
+            "(mapped to the matching DR4 source), or any SIMBAD name. All fields are "
+            "included in the Excel export as a 'Gaia DR4' sheet.",
+            "Gaia DR4 double stars: for resolved pairs that Gaia classes as physically "
+            "bound, the detail panel shows separation (ρ) and position angle (θ) of the "
+            "secondary relative to the primary at epoch 2017.5, the companion's Gaia ID "
+            "and G magnitude, separation in AU, relative proper motion, and Gaia's pair "
+            "model. For pairs with a Gaia relative orbit (resolved_pair_orbit), the orbital "
+            "elements, component masses, and ρ/θ predicted for the current date are shown. "
+            "Close neighbours that Gaia classes as chance alignments are listed as optical "
+            "pairs. All fields are included in the Excel export.",
+            "Orbit animation (new): Orb6 orbits, and Gaia DR4 stars with a Gaia relative "
+            "orbit, have an 'Animate this orbit' link in the detail panel. It opens a window "
+            "showing the apparent orbit on the sky (north up, east left, primary fixed) beside "
+            "the true orbit seen face-on, with play/pause, step, a date slider spanning one "
+            "period, and an adjustable speed. A readout gives the date, ρ, θ (J2000 and "
+            "equinox of date), true separation, phase, and next periastron. Today's position, "
+            "periastron, the line of nodes, and the last observation used in the orbit are "
+            "marked. For Orb6 orbits, Gaia DR4 is searched for a matching resolved pair and "
+            "its measured 2017.5 position is plotted against the orbit. Grade 4, 5 and 9 "
+            "orbits carry a warning, and orbits with unit codes Orb6 does not document are "
+            "not animated. Orbit positions were checked against Orb6's published ephemerides.",
+            "Orb6 detail panel: grades 8 (interferometric orbit) and 9 (astrometric binary) "
+            "are now named, as defined in the Orb6 documentation.",
+            "VizieR mirror failover: when the CDS Strasbourg VizieR service is unreachable "
+            "(as during the CDS outage that began in late 2026), VizieR-based tabs now query "
+            "the VizieR mirrors at CfA Harvard, IDIA (South Africa) and China-VO instead. "
+            "This restores 2MASS, AllWISE, APASS, Tycho-2, GALEX, ROSAT, WDS (including its "
+            "filters and sky-area scan), ASAS-SN, LAMOST and TESS TIC. Pan-STARRS and "
+            "SkyMapper are not served by the mirrors, so those tabs show 'Catalog N/A' "
+            "instead of an empty result. After a failed connection the app uses the mirrors "
+            "for 10 minutes before trying Strasbourg again, so searches no longer wait on "
+            "the unreachable server for every tab.",
+            "No rounding of catalog values: every number from a catalog (magnitudes, "
+            "parallaxes, proper motions, periods, orbital elements, stellar parameters, "
+            "SIMBAD measurements, NEA/TOI/KOI/TIC/ExoFOP values and the decimal-degree "
+            "coordinates) is now shown and exported exactly as the catalog gives it. Excel "
+            "exports keep the catalog's decimals, trailing zeros included, and values with "
+            "more than 15 significant digits are written as text so Excel cannot round them. "
+            "Gaia DR4 pair and orbit values are now shown in Gaia's own units (separations "
+            "in mas, period in days, semi-major axis in mas, periastron time in days from "
+            "2017.5), with the RA/Dec offsets the position angle is calculated from. Values "
+            "the app calculates itself (distance from the search centre, h m s coordinates, "
+            "position angles, orbit predictions) are labelled as such.",
+            "Gaia DR4 search by Gaia DR3 ID no longer times out: the app now finds the DR3 "
+            "star's position, searches DR4 around it and keeps the DR4 sources Gaia links to "
+            "that DR3 ID, closest first (about 10-20 seconds instead of over a minute).",
+            "Results tables: columns now size themselves to fit their heading and longest "
+            "value, so IDs and values are no longer cut off, and the table text is smaller "
+            "(13 pt instead of 18 pt) so more fits on screen.",
+            "Search progress on the tabs: each catalog tab shows a coloured dot — amber while "
+            "it is still being searched, green when it found results, grey for no results or "
+            "catalog not available, red if the search failed. Group tabs (Variable Stars, "
+            "Photometry, Spectroscopy, Exoplanets) show the most urgent state of their "
+            "catalogs and how many are still running.",
+            "Orbit animation: the orbital elements can now be edited. Each box starts with the "
+            "catalog's own value in the catalog's own units (Orb6 or Gaia); change any of them "
+            "and press Apply (or Enter) to redraw the orbit, or 'Reset to Orb6' / 'Reset to "
+            "Gaia' to go back. Edited boxes are highlighted and a note says the orbit shown is "
+            "no longer the catalog's. The window now opens large enough to show every "
+            "control, and the playback controls stay visible if the window is made smaller.",
+            "User Guide updated for exact catalog values, Gaia DR4 units and DR3-ID search, "
+            "tab status dots, column sizing, editable orbit elements and the VizieR mirrors.",
+            "Downloads: Windows installer (per-user, no admin rights needed) and portable "
+            "Windows zip; separate macOS disk images for Apple Silicon and Intel Macs; Linux "
+            "tar.gz. The update check now picks the right Mac download for the machine. The "
+            "Mac app keeps its settings and log in ~/Library/Application Support/SOQyT "
+            "instead of inside the app.",
+        ])
 
         entry("v1.3.2", "2026-06-04", [
             "Bug fix: batch queries containing WDS designations now return results from "
@@ -6460,7 +9815,14 @@ WHERE b.main_id = '{safe_id}'
                           " see Section 3."),
             ("Orb6",      "Sixth Orbit Catalog; computed visual binary orbits (period,"
                           " semi-major axis, inclination, eccentricity)."
-                          " Clicking a row shows a link to the orbital plot."),
+                          " Clicking a row shows a link to the orbital plot and an"
+                          " 'Animate this orbit' link that opens a sky-view and face-on"
+                          " animation of the orbit. In the animation window the orbital"
+                          " elements (P, a, e, i, Ω, ω, T) are editable: each box starts with"
+                          " the catalog's own value and unit; change any of them and press"
+                          " Apply (or Enter) to redraw, or 'Reset to Orb6' to go back. Edited"
+                          " boxes are highlighted and a note says the orbit shown is no longer"
+                          " the catalog's. Gaia DR4 orbits can be edited the same way."),
         ]:
             txt.insert("end", "  • ", "i2"); txt.insert("end", _cname, ("i2", "bold"))
             txt.insert("end", f" — {_cdesc}\n", "i2")
@@ -6473,10 +9835,33 @@ WHERE b.main_id = '{safe_id}'
                    " from the query centre is larger than expected. SIMBAD, Gaia DR3 (name"
                    " mode), VSX, and NEA use name- or ID-based resolution and are not"
                    " subject to this ambiguity.\n", "i1")
+        txt.insert("end", "  VizieR mirrors: if the CDS Strasbourg VizieR service cannot be"
+                   " reached (as during the CDS outage that began in late 2026), the"
+                   " VizieR-based tabs automatically use the VizieR mirrors at CfA Harvard,"
+                   " IDIA (South Africa) and China-VO, then try Strasbourg again after 10"
+                   " minutes. Pan-STARRS and SkyMapper are not carried by the mirrors, so"
+                   " while Strasbourg is down those tabs show 'Catalog N/A'. On the"
+                   " mirrors the ROSAT exposure time may be blank.\n", "i1")
         txt.insert("end", "\n")
         txt.insert("end", "• ", "i1"); txt.insert("end", "Gaia DR3", ("i1", "bold"))
         txt.insert("end", " — ESA; parallax, proper motion, BP/RP magnitudes, RUWE,"
                    " radial velocity. Select columns via the Gaia ⚙ button.\n", "i1")
+        txt.insert("end", "• ", "i1"); txt.insert("end", "Gaia DR4", ("i1", "bold"))
+        txt.insert("end", " — ESA's fourth data release (reference epoch 2017.5). Same"
+                   " columns as DR3 (the ⚙ button applies to both), plus Teff, log g,"
+                   " [M/H], distance and extinction; Gaia's variability flag and best"
+                   " class; the matching DR3 source ID; and, where present, Gaia"
+                   " exoplanet-candidate, planetary-transit and binary-orbit (NSS)"
+                   " solutions. For double stars Gaia resolves, the detail panel"
+                   " shows separation (ρ) and position angle (θ) at 2017.5, the"
+                   " companion, and, for pairs with a Gaia orbit, ρ/θ predicted for"
+                   " today, with a link to animate the orbit. Pair and orbit values are"
+                   " shown in Gaia's own units: separations in mas, period in days,"
+                   " semi-major axis in mas and periastron time in days from 2017.5; θ is"
+                   " calculated by the app from Gaia's RA/Dec offsets, which are also"
+                   " shown. Name search also accepts 'Gaia DR4 <id>' and 'Gaia DR3 <id>'"
+                   " (or a bare ID number). A DR3 ID is mapped to the DR4 source(s) Gaia"
+                   " links to it, closest first; this takes about 10–20 seconds.\n", "i1")
         txt.insert("end", "• ", "i1"); txt.insert("end", "NEA", ("i1", "bold"))
         txt.insert("end", " — NASA Exoplanet Archive; planet and host-star parameters"
                    " (orbital, physical, stellar, system, references).\n", "i1")
@@ -6572,8 +9957,29 @@ WHERE b.main_id = '{safe_id}'
                    " still fetching. Subsequent clicks reuse the cached data. Use the SIMBAD ⚙"
                    " button to toggle which measurement sections are shown.\n")
         txt.insert("end", "\n")
+        txt.insert("end", "Tab status dots: while a search runs, each catalog tab shows a"
+                   " coloured dot — amber = still searching, green = results found,"
+                   " grey = no results (or catalog not available), red = the search"
+                   " failed. No dot means the catalog was not searched. Group tabs"
+                   " (Variable Stars, Photometry, Spectroscopy, Exoplanets) show the most"
+                   " urgent state of their catalogs and how many are still running, e.g."
+                   " 'Photometry · 3 running'.\n")
+        txt.insert("end", "\n")
+        txt.insert("end", "Results tables size each column to fit its heading and its longest"
+                   " value. If a row is wider than the window, use the horizontal"
+                   " scrollbar under the table.\n")
+        txt.insert("end", "\n")
+        txt.insert("end", "Catalog values are shown exactly as each catalog provides them —"
+                   " the app never rounds them. Some catalogs store numbers in a binary"
+                   " format, so a value can appear with many digits (e.g."
+                   " 0.5683499999999999); that is the value as sent. Values the app"
+                   " calculates itself are rounded for display: the distance from the"
+                   " search position (Dist), the sexagesimal RA/Dec, Gaia position angles,"
+                   " orbit predictions and the animation readouts.\n")
+        txt.insert("end", "\n")
         txt.insert("end", "RA and Dec are shown in both sexagesimal and decimal degrees"
-                   " (in parentheses) throughout the Detail panel.\n")
+                   " (in parentheses) throughout the Detail panel. The decimal degrees are"
+                   " the catalog's own value, unrounded.\n")
         txt.insert("end", "\n")
         txt.insert("end", "When a query returns exactly one result it is auto-selected and its"
                    " detail is shown immediately (if that tab is active).\n")
@@ -6589,6 +9995,10 @@ WHERE b.main_id = '{safe_id}'
         txt.insert("end", "• ", "i1"); txt.insert("end", "Export CSV", ("i1", "bold"))
         txt.insert("end", " — saves the active tab's results to a .csv file.\n", "i1")
         txt.insert("end", "Both exports include all result columns for the active tab.\n")
+        txt.insert("end", "Exports keep catalog values exactly: Excel cells show the same"
+                   " decimals the catalog gave (trailing zeros included), and values with"
+                   " more than 15 significant digits (which Excel would round) are written"
+                   " as text.\n")
         txt.insert("end", "\n")
         txt.insert("end", "• ", "i1"); txt.insert("end", "Export Batch", ("i1", "bold"))
         txt.insert("end", " — available during a batch session (see section 6)."
@@ -6721,8 +10131,8 @@ WHERE b.main_id = '{safe_id}'
             segs.append(('\n', None))
             segs.append(('Parallax:\n', None))
             for plx, err, dist, bc in plx_rows:
-                line = f'  {plx:.3f}'
-                line += f' ± {err:.3f}' if err is not None else ''
+                line = f'  {_raw(plx)}'
+                line += f' ± {_raw(err)}' if err is not None else ''
                 line += ' mas'
                 if dist is not None:
                     line += f'  (≈ {dist:.0f} pc)'
@@ -6736,10 +10146,10 @@ WHERE b.main_id = '{safe_id}'
             segs.append(('\n', None))
             segs.append(('Proper Motion:\n', None))
             for pmra, pmde, era, ede, bc in pm_rows:
-                line = f'  RA: {pmra:+.3f}'
-                line += f' ± {era:.3f}' if era is not None else ''
-                line += f'   Dec: {pmde:+.3f}'
-                line += f' ± {ede:.3f}' if ede is not None else ''
+                line = f'  RA: {_raw(pmra)}'
+                line += f' ± {_raw(era)}' if era is not None else ''
+                line += f'   Dec: {_raw(pmde)}'
+                line += f' ± {_raw(ede)}' if ede is not None else ''
                 line += '  mas/yr'
                 segs.append((line, None))
                 _bib_seg(bc, '  ')
@@ -6751,8 +10161,8 @@ WHERE b.main_id = '{safe_id}'
             segs.append(('\n', None))
             segs.append(('Radial Velocity:\n', None))
             for vel, vtype, err, bc in rv_rows:
-                line = f'  {vel:.2f}'
-                line += f' ± {err:.2f}' if err is not None else ''
+                line = f'  {_raw(vel)}'
+                line += f' ± {_raw(err)}' if err is not None else ''
                 line += ' km/s'
                 if vtype:
                     line += f'  ({vtype})'
@@ -6766,8 +10176,8 @@ WHERE b.main_id = '{safe_id}'
             segs.append(('\n', None))
             segs.append(('Photometry:\n', None))
             for band, val, err, bc in flux_rows:
-                line = f'  {band}={val:.3f}'
-                line += f' ± {err:.3f}' if err is not None else ''
+                line = f'  {band}={_raw(val)}'
+                line += f' ± {_raw(err)}' if err is not None else ''
                 segs.append((line, None))
                 _bib_seg(bc, '  ')
                 segs.append(('\n', None))
@@ -6778,8 +10188,8 @@ WHERE b.main_id = '{safe_id}'
             segs.append(('\n', None))
             segs.append(('Rotation:\n', None))
             for vsini, err, bc in rot_rows:
-                line = f'  v sin i = {vsini:.1f}'
-                line += f' ± {err:.1f}' if err is not None else ''
+                line = f'  v sin i = {_raw(vsini)}'
+                line += f' ± {_raw(err)}' if err is not None else ''
                 line += ' km/s'
                 segs.append((line, None))
                 _bib_seg(bc, '  ')
@@ -6791,8 +10201,8 @@ WHERE b.main_id = '{safe_id}'
             segs.append(('\n', None))
             segs.append(('Distance:\n', None))
             for dist, err, unit, bc in dist_rows:
-                line = f'  {dist:.1f}'
-                line += f' ± {err:.1f}' if err is not None else ''
+                line = f'  {_raw(dist)}'
+                line += f' ± {_raw(err)}' if err is not None else ''
                 line += f' {unit}'
                 segs.append((line, None))
                 _bib_seg(bc, '  ')
@@ -6805,9 +10215,9 @@ WHERE b.main_id = '{safe_id}'
             segs.append(('Stellar Parameters:\n', None))
             for teff, log_g, fe_h, bibcode in fe_h_rows:
                 parts = []
-                if teff  is not None: parts.append(f"Teff={teff:.0f} K")
-                if log_g is not None: parts.append(f"log g={log_g:.2f}")
-                if fe_h  is not None: parts.append(f"[Fe/H]={fe_h:+.2f}")
+                if teff  is not None: parts.append(f"Teff={_raw(teff)} K")
+                if log_g is not None: parts.append(f"log g={_raw(log_g)}")
+                if fe_h  is not None: parts.append(f"[Fe/H]={_raw(fe_h)}")
                 segs.append(('  ' + '   '.join(parts), None))
                 _bib_seg(bibcode, '  ')
                 segs.append(('\n', None))
@@ -6945,7 +10355,7 @@ WHERE b.main_id = '{safe_id}'
             OVERHEAD = 168   # VizieR sub-tabs carry both main and sub-notebook tab bars
         else:
             OVERHEAD = 128
-        ROW_H    = 44    # matches rowheight=44 in Treeview style
+        ROW_H    = TREE_ROW_H    # matches the Treeview style's rowheight
         target   = OVERHEAD + n * ROW_H
         win_h = self.winfo_height()
         if win_h < 50:

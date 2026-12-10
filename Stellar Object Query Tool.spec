@@ -50,4 +50,9 @@ if sys.platform == 'darwin':
         name='Stellar Object Query Tool.app',
         icon='SOQyT.icns',
         bundle_identifier='com.arttrail.soqyt',
+        info_plist={
+            'CFBundleShortVersionString': '1.4.0',
+            'CFBundleVersion': '1.4.0',
+            'NSHighResolutionCapable': True,
+        },
     )

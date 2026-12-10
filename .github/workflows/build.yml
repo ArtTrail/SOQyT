@@ -1,8 +1,9 @@
 name: Build
 
 on:
-  release:
-    types: [published]
+  # From v1.4.0 the release files (Windows installer + zip, macOS Apple Silicon and
+  # Intel disk images, Linux tar.gz) are built locally and uploaded with the release,
+  # so this workflow no longer runs automatically on publish. Manual runs only.
   workflow_dispatch:
     inputs:
       tag:
